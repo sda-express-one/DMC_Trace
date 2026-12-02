@@ -91,6 +91,9 @@
         "eff_mass": {
             "is_active": false
         },
+        "eff_mass_lk": {
+            "is_active": false
+        },
         "eff_mass_uniaxial": {
             "is_active": false
         },
@@ -110,6 +113,9 @@
             "is_active": true
         },
         "gs_energy_channels": {
+            "is_active": false
+        },
+        "lk_params": {
             "is_active": false
         },
         "qp_weights": {

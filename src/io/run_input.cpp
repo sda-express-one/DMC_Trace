@@ -177,6 +177,10 @@ namespace input {
         require(!active("eff_mass_uniaxial") || m.C_LK == 0., "measurements: eff_mass_uniaxial requires C_LK == 0");
         require(!(active("eff_mass") || active("eff_mass_uniaxial")) || p_zero || d.tau_fixed,
                 "measurements: eff_mass at p != 0 requires tau_fixed (variable length: valid at p = 0 only)");
+        require(!active("eff_mass_lk") || p_zero || d.tau_fixed,
+                "measurements: eff_mass_lk at p != 0 requires tau_fixed (variable length: valid at p = 0 only)");
+        require(!active("lk_params") || p_zero,
+                "measurements: lk_params requires p = 0 (the LK parameters of the triplet at Gamma)");
         require(!(active("green_func") || active("green_trace") || active("green_laguerre")) || !d.tau_fixed,
                 "measurements: green_func, green_trace and green_laguerre require variable length (no tau sampling at fixed tau_D)");
 

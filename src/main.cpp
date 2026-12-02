@@ -6,9 +6,11 @@
 //     <prefix>_<estimator>.dat   one per active estimator (its write())
 //     <prefix>_green_laguerre_cov.dat  the jackknife covariance of the Laguerre coefficients (green_laguerre write())
 //     <prefix>_gs_energy_channels.dat  one energy per symmetry channel of p (vacuum sector; gs_energy_channels write())
+//     <prefix>_eff_mass_lk.dat     velocity and inverse-mass tensor, any A, B, C (trace; A_P + 2B_P at p = 0)
+//     <prefix>_lk_params.dat       A_P, B_P, C_P of the polaron triplet at p = 0 (vacuum sector, matrix-resolved)
 //     <prefix>_electron_momentum.dat, _electron_momentum_3d.dat  n(k) per phonon sector and in 3D (electron_momentum write());
 //                                      the bin scale k_s comes from rms_k of the thermalization (or measurements.momentum_scale)
-//     <prefix>_<estimator>_chains.dat  gs_energy, gs_energy_channels, eff_mass, eff_mass_uniaxial, avg_sign, statistics: every chain's own value
+//     <prefix>_<estimator>_chains.dat  gs_energy, gs_energy_channels, eff_mass, eff_mass_uniaxial, eff_mass_lk, lk_params, avg_sign, statistics: every chain's own value
 //                                      and error
 //     <prefix>_thermalization.dat  the R-hat checkpoints, per scalar (appended live)
 //     <prefix>_rhat.dat            the same, one numeric row per checkpoint for plotting
@@ -68,6 +70,8 @@
 #include "measurements/avg_sign.hpp"
 #include "measurements/eff_mass.hpp"
 #include "measurements/eff_mass_uniaxial.hpp"
+#include "measurements/eff_mass_lk.hpp"
+#include "measurements/lk_params.hpp"
 #include "measurements/green_func.hpp"
 #include "measurements/green_trace.hpp"
 #include "measurements/green_laguerre.hpp"
@@ -391,6 +395,8 @@ namespace {
             simplemc::measurement {qp_weights_measurement {&cfg, d.p, d.tau_min, d.tau_fixed, nb, in.measurements.sign_free}, "qp_weights"},
             simplemc::measurement {eff_mass_measurement {&cfg, d.p, d.tau_min, d.tau_fixed, nb}, "eff_mass"},
             simplemc::measurement {eff_mass_uniaxial_measurement {&cfg, d.p, d.tau_min, d.tau_fixed, nb}, "eff_mass_uniaxial"},
+            simplemc::measurement {eff_mass_lk_measurement {&cfg, d.p, d.tau_min, d.tau_fixed, nb}, "eff_mass_lk"},
+            simplemc::measurement {lk_params_measurement {&cfg, d.tau_min, d.tau_fixed, nb}, "lk_params"},
             simplemc::measurement {green_func_measurement {&cfg, d.p, in.measurements.green_n_bins, in.measurements.boundary_phonons, nb},
                                    "green_func"},
             simplemc::measurement {green_trace_measurement {&cfg, d.p, in.measurements.green_n_bins, in.measurements.boundary_phonons,
@@ -473,6 +479,12 @@ namespace {
             if (in.measurements_active.at("eff_mass_uniaxial")) {
                 writeChains(comm, *ms.get<eff_mass_uniaxial_measurement>("eff_mass_uniaxial"), "eff_mass_uniaxial", in);
             }
+            if (in.measurements_active.at("eff_mass_lk")) {
+                writeChains(comm, *ms.get<eff_mass_lk_measurement>("eff_mass_lk"), "eff_mass_lk", in);
+            }
+            if (in.measurements_active.at("lk_params")) {
+                writeChains(comm, *ms.get<lk_params_measurement>("lk_params"), "lk_params", in);
+            }
             if (in.measurements_active.at("avg_sign")) {
                 writeChains(comm, *ms.get<avg_sign_measurement>("avg_sign"), "avg_sign", in);
             }
@@ -553,6 +565,21 @@ namespace {
                     const auto r {e->normalised()};
                     std::printf("m*_par/m_par = %.8Lg +- %.3Lg   m*_perp/m_perp = %.8Lg +- %.3Lg\n",
                                 r.mass_ratio_par, r.mass_ratio_par_error, r.mass_ratio_perp, r.mass_ratio_perp_error);
+                }
+            }
+            if (in.measurements_active.at("eff_mass_lk")) {
+                if (const auto * e {ms.get<eff_mass_lk_measurement>("eff_mass_lk")}; e != nullptr && e->acc.batches().size() >= 2) {
+                    const auto r {e->normalised()};
+                    std::printf("eff_mass_lk: tr(1/m*)/3 = %.8Lg +- %.3Lg   A_P + 2B_P = %.8Lg +- %.3Lg\n",
+                                r.inv_mass_iso, r.inv_mass_iso_error, r.ApB2, r.ApB2_error);
+                }
+            }
+            if (in.measurements_active.at("lk_params")) {
+                if (const auto * e {ms.get<lk_params_measurement>("lk_params")}; e != nullptr && e->acc.batches().size() >= 2) {
+                    const auto r {e->normalised()};
+                    std::printf("lk_params: A_P = %.8g +- %.3g   B_P = %.8g +- %.3g   C_P = %.8g +- %.3g%s\n",
+                                r.A, r.A_error, r.B, r.B_error, r.C, r.C_error,
+                                r.regression ? "" : "   (fixed tau_D: biased by c/tau)");
                 }
             }
             if (in.measurements_active.at("avg_sign")) {

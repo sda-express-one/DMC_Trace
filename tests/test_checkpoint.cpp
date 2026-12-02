@@ -27,6 +27,8 @@
 #include "measurements/statistics.hpp"
 #include "measurements/eff_mass.hpp"
 #include "measurements/eff_mass_uniaxial.hpp"
+#include "measurements/eff_mass_lk.hpp"
+#include "measurements/lk_params.hpp"
 #include "measurements/green_func.hpp"
 #include "measurements/green_trace.hpp"
 #include "measurements/green_laguerre.hpp"
@@ -138,16 +140,18 @@ static void estimator_round_trip(test::Checks & check){
     const auto mk_qp {[&]{ return qp_weights_measurement {c, p, 0., true, 16, true}; }};
     const auto mk_em {[&]{ return eff_mass_measurement {c, p, 0., true, 16}; }};
     const auto mk_eu {[&]{ return eff_mass_uniaxial_measurement {c, p, 0., true, 16}; }};
+    const auto mk_el {[&]{ return eff_mass_lk_measurement {c, p, 0., true, 16}; }};
+    const auto mk_lp {[&]{ return lk_params_measurement {c, 0., true, 16}; }};
     const auto mk_gf {[&]{ return green_func_measurement {c, p, 20, -1, 16}; }};
     const auto mk_gt {[&]{ return green_trace_measurement {c, p, 20, -1, true, 16}; }};
     const auto mk_gl {[&]{ return green_laguerre_measurement {c, p, 12, 0., 20, -1, 16}; }};
     const auto mk_as {[&]{ return avg_sign_measurement {c, 0., true, 16}; }};
     const auto mk_st {[&]{ return statistics_measurement {c, 0., true, 16}; }};
     auto gs {mk_gs()}; auto qp {mk_qp()}; auto em {mk_em()}; auto eu {mk_eu()}; auto gf {mk_gf()}; auto gt {mk_gt()}; auto gl {mk_gl()};
-    auto as {mk_as()}; auto st {mk_st()}; auto gc {mk_gc()};
+    auto as {mk_as()}; auto st {mk_st()}; auto gc {mk_gc()}; auto el {mk_el()}; auto lp {mk_lp()};
     for (int i {0}; i < 100003; ++i) {        // not a multiple of the batch size: partial batches are saved too
         k.step(d.rng);
-        if (i % 5 == 0) { gs.measure(); qp.measure(); em.measure(); eu.measure(); gf.measure(); gt.measure(); gl.measure(); as.measure(); st.measure(); gc.measure(); }
+        if (i % 5 == 0) { gs.measure(); qp.measure(); em.measure(); eu.measure(); gf.measure(); gt.measure(); gl.measure(); as.measure(); st.measure(); gc.measure(); el.measure(); lp.measure(); }
     }
     int ok {0};
     ok += round_trip("gs_energy", gs, mk_gs, [](const auto & a, const auto & b){
@@ -180,8 +184,14 @@ static void estimator_round_trip(test::Checks & check){
     ok += round_trip("gs_energy_channels", gc, mk_gc, [](const auto & a, const auto & b){
         return a.n_measured == b.n_measured && a.n_vacuum == b.n_vacuum && a.normalised().energy == b.normalised().energy
             && a.normalised().energy_error == b.normalised().energy_error && a.normalised().share == b.normalised().share; });
-    check(ok == 10, "estimator round trip through MessagePack: %d/10 estimators with identical results and counters "
-                    "(gs_energy, gs_energy_channels, qp_weights, eff_mass, eff_mass_uniaxial, green_func, green_trace, green_laguerre, "
+    ok += round_trip("eff_mass_lk", el, mk_el, [](const auto & a, const auto & b){
+        return a.n_measured == b.n_measured && a.normalised().inv_mass == b.normalised().inv_mass
+            && a.normalised().inv_mass_error == b.normalised().inv_mass_error; });
+    ok += round_trip("lk_params", lp, mk_lp, [](const auto & a, const auto & b){
+        return a.n_measured == b.n_measured && a.n_vacuum == b.n_vacuum && a.normalised().F == b.normalised().F
+            && a.normalised().A_error == b.normalised().A_error; });
+    check(ok == 12, "estimator round trip through MessagePack: %d/12 estimators with identical results and counters "
+                    "(gs_energy, gs_energy_channels, qp_weights, eff_mass, eff_mass_uniaxial, eff_mass_lk, lk_params, green_func, green_trace, green_laguerre, "
                     "avg_sign, statistics)", ok);
 }
 

@@ -202,6 +202,14 @@ int main(){
                "eff_mass_uniaxial with C != 0");
         expect(rejected([](run_input & in){ in.diagram.p = {0.1, 0., 0.}; in.measurements_active["eff_mass"] = true; }),
                "eff_mass at p != 0 with variable length");
+        expect(rejected([](run_input & in){ in.diagram.p = {0.1, 0., 0.}; in.measurements_active["eff_mass_lk"] = true; }),
+               "eff_mass_lk at p != 0 with variable length");
+        expect(!rejected([](run_input & in){ in.model.C_LK = 0.5; in.measurements_active["eff_mass_lk"] = true; }),
+               "eff_mass_lk with C != 0 at p = 0 (must pass)");
+        expect(rejected([](run_input & in){
+            in.diagram.p = {0.1, 0., 0.}; in.diagram.tau_fixed = true; in.diagram.tau_D_start = in.diagram.tau_max; in.diagram.mu = 0.;
+            for (const auto n : length_changing_updates) { in.update_weights[std::string {n}] = 0.; }
+            in.measurements_active["lk_params"] = true; }), "lk_params at p != 0");
         expect(rejected([](run_input & in){
             in.diagram.tau_fixed = true; in.diagram.tau_D_start = in.diagram.tau_max; in.diagram.mu = 0.;
             for (const auto n : length_changing_updates) { in.update_weights[std::string {n}] = 0.; }
