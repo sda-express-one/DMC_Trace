@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 #include <Eigen/Core>
@@ -12,6 +13,7 @@
 #include <simplemc/mpi/mpi_fwd.hpp>
 #include <simplemc/serialize/concepts.hpp>
 #include "diagram/diagram_config.hpp"
+#include "measurements/lk_derivatives.hpp"
 
 // Group velocity and inverse-mass tensor of the lowest state at p, for the full LK model (any A, B, C), from the
 // sampling at p alone: the trace estimator of latex_notes/eff_mass_lk_estimator.tex, Sec. 5. It generalises eff_mass
@@ -50,6 +52,7 @@ struct eff_mass_lk_measurement {
     const bool tau_fixed {false};
     const double tau_length {-1.};      // the fixed tau_D when tau_fixed (from the diagram at construction), else -1
 
+    std::shared_ptr<lk_derivatives::product_cache> cache;    // shared derivative walk, or nullptr
     acc_type acc;
     std::uint64_t n_measured {0};
     std::uint64_t n_negative {0};
@@ -71,8 +74,9 @@ struct eff_mass_lk_measurement {
         long double reg_ApB2 {0.L}, reg_ApB2_error {0.L};
     };
 
+    // cache: shared with lk_params so that the derivative walk runs once per configuration (nullptr: own walk)
     eff_mass_lk_measurement(diagram_cfg * cfg, std::array<double, 3> p, double tau_min, bool tau_fixed = false,
-                            std::size_t n_batches = 256);
+                            std::size_t n_batches = 256, std::shared_ptr<lk_derivatives::product_cache> cache = nullptr);
 
     // the per-sample vector (24 entries, see above); false if the trace is zero or not finite
     bool sample(Eigen::VectorXd & out) const;

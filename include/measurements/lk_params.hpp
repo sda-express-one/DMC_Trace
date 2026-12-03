@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 #include <Eigen/Core>
@@ -12,6 +13,7 @@
 #include <simplemc/mpi/mpi_fwd.hpp>
 #include <simplemc/serialize/concepts.hpp>
 #include "diagram/diagram_config.hpp"
+#include "measurements/lk_derivatives.hpp"
 
 // The renormalised Luttinger-Kohn parameters A_P, B_P, C_P of the polaron triplet at p = 0, separately: the
 // matrix-resolved estimator of latex_notes/eff_mass_lk_estimator.tex, Sec. 6. (The trace estimator eff_mass_lk only
@@ -47,6 +49,7 @@ struct lk_params_measurement {
     const bool tau_fixed {false};
     const double tau_length {-1.};
 
+    std::shared_ptr<lk_derivatives::product_cache> cache;    // shared derivative walk, or nullptr
     acc_type acc;
     std::uint64_t n_measured {0};       // configurations accumulated
     std::uint64_t n_vacuum {0};         // ... of which in the vacuum sector
@@ -67,7 +70,9 @@ struct lk_params_measurement {
         bool regression {false};
     };
 
-    lk_params_measurement(diagram_cfg * cfg, double tau_min, bool tau_fixed = false, std::size_t n_batches = 256);
+    // cache: shared with eff_mass_lk so that the derivative walk runs once per configuration (nullptr: own walk)
+    lk_params_measurement(diagram_cfg * cfg, double tau_min, bool tau_fixed = false, std::size_t n_batches = 256,
+                          std::shared_ptr<lk_derivatives::product_cache> cache = nullptr);
 
     // the per-sample vector; false if the trace is zero or not finite
     bool sample(Eigen::VectorXd & out) const;

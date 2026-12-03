@@ -8,6 +8,7 @@
 #include <exception>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 #include <Eigen/Eigenvalues>
 #include "comp_method/weight_computation.hpp"
 #include "measurements/lk_derivatives.hpp"
@@ -25,19 +26,22 @@ namespace {
 }
 
 eff_mass_lk_measurement::eff_mass_lk_measurement(diagram_cfg * cfg, std::array<double, 3> p, double tau_min,
-                                                 bool tau_fixed, std::size_t n_batches)
+                                                 bool tau_fixed, std::size_t n_batches,
+                                                 std::shared_ptr<lk_derivatives::product_cache> cache)
     : cfg(cfg),
       p(p),
       tau_min(tau_fixed ? -1. : tau_min),
       tau_fixed(tau_fixed),
       tau_length(tau_fixed ? cfg->current_tau_length : -1.),
+      cache(std::move(cache)),
       acc(n_sample, n_batches)
 {
     assert(cfg != nullptr);
 }
 
 bool eff_mass_lk_measurement::sample(Eigen::VectorXd & out) const {
-    const lk_derivatives::product r {lk_derivatives::productDerivatives(*cfg)};
+    lk_derivatives::product own;
+    const lk_derivatives::product & r {cache ? cache->get(*cfg) : (own = lk_derivatives::productDerivatives(*cfg))};
     const double trace {r.P.trace()};
     if (!std::isfinite(trace) || trace == 0.) { return false; }
     const double abs_trace {std::abs(trace)};

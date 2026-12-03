@@ -73,7 +73,8 @@ diagram_cfg::diagram_cfg(diagram_cfg&& other) noexcept :
     p_ext(other.p_ext),
     current_tau_length(other.current_tau_length),
     current_sign(other.current_sign),
-    n_negative(other.n_negative)
+    n_negative(other.n_negative),
+    generation(other.generation)
 {
     other.vertex_pool = nullptr;
     other.free_stack = nullptr;

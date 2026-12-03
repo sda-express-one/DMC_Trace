@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <memory>
 #include <random>
 #include <vector>
 #include "test_common.hpp"
@@ -168,11 +169,45 @@ static void bookkeeping(test::Checks & check){
           n_used, r.vacuum, dev);
 }
 
+// eff_mass_lk and lk_params sharing one product_cache, as in main: samples bitwise equal to the uncached estimators at
+// every step (rejections included, so stale values would show), and one derivative walk per accepted configuration
+static void sharedCache(test::Checks & check){
+    test::setLK(test::AlAs);
+    const std::array<double, 3> p {0., 0., 0.};
+    Chain c {777ULL, p, 8.};
+    diagram_cfg * cfg {&c.d.cfg};
+    const auto cache {std::make_shared<lk_derivatives::product_cache>()};
+    const eff_mass_lk_measurement E_shared {cfg, p, 0., false, 256, cache}, E_own {cfg, p, 0., false};
+    const lk_params_measurement L_shared {cfg, 0., false, 256, cache}, L_own {cfg, 0., false};
+    long mismatches {0}, calls {0}, expected_walks {0};
+    std::uint64_t last_generation {0};
+    bool first {true};
+    for (long step {0}; step < 20000; ++step) {
+        c.step();
+        Eigen::VectorXd a, b, x, y;
+        const bool ok_e {E_shared.sample(a)}, ok_e0 {E_own.sample(b)};
+        if (first || cfg->generation != last_generation) { ++expected_walks; }
+        first = false;
+        last_generation = cfg->generation;
+        ++calls;
+        const bool vacuum {cfg->external_ph_manager->current_length == 0};
+        const bool ok_l {L_shared.sample(x)}, ok_l0 {L_own.sample(y)};
+        if (vacuum) { ++calls; }
+        if (ok_e != ok_e0 || ok_l != ok_l0 || (ok_e && a != b) || (ok_l && x != y)) { ++mismatches; }
+    }
+    check(mismatches == 0 && cache->n_computed == static_cast<std::uint64_t>(expected_walks)
+          && cache->n_computed + cache->n_hits == static_cast<std::uint64_t>(calls),
+          "shared product_cache: samples bitwise equal to the uncached walk at every step (%ld mismatches); "
+          "%llu walks for %ld calls (%llu hits)", mismatches, static_cast<unsigned long long>(cache->n_computed), calls,
+          static_cast<unsigned long long>(cache->n_hits));
+}
+
 int main(){
     test::Checks check {"lk_params"};
     orderZero(check, test::AlAs, "AlAs                 ");
     orderZero(check, {test::AlAs[0], test::AlAs[1], test::AlAs[0] - test::AlAs[1]}, "C = A - B (spherical)");
     samples(check);
     bookkeeping(check);
+    sharedCache(check);
     return check.exit_code();
 }

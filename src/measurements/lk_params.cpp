@@ -8,6 +8,7 @@
 #include <exception>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 #include "comp_method/weight_computation.hpp"
 #include "measurements/lk_derivatives.hpp"
 
@@ -35,11 +36,13 @@ int lk_params_measurement::kind(int ab, int ij){
     return -1;
 }
 
-lk_params_measurement::lk_params_measurement(diagram_cfg * cfg, double tau_min, bool tau_fixed, std::size_t n_batches)
+lk_params_measurement::lk_params_measurement(diagram_cfg * cfg, double tau_min, bool tau_fixed, std::size_t n_batches,
+                                             std::shared_ptr<lk_derivatives::product_cache> cache)
     : cfg(cfg),
       tau_min(tau_fixed ? -1. : tau_min),
       tau_fixed(tau_fixed),
       tau_length(tau_fixed ? cfg->current_tau_length : -1.),
+      cache(std::move(cache)),
       acc(n_sample, n_batches)
 {
     assert(cfg != nullptr);
@@ -52,7 +55,8 @@ bool lk_params_measurement::sample(Eigen::VectorXd & out) const {
         const double trace {cfg->diagram_head->right_component.trace()};
         return std::isfinite(trace) && trace != 0.;
     }
-    const lk_derivatives::product r {lk_derivatives::productDerivatives(*cfg)};
+    lk_derivatives::product own;
+    const lk_derivatives::product & r {cache ? cache->get(*cfg) : (own = lk_derivatives::productDerivatives(*cfg))};
     const double trace {r.P.trace()};
     if (!std::isfinite(trace) || trace == 0.) { return false; }
     const double abs_trace {std::abs(trace)};

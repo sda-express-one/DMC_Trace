@@ -38,6 +38,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <memory>
 #include <exception>
 #include <filesystem>
 #include <limits>
@@ -389,14 +390,16 @@ namespace {
             }
         }
         if (root && em_active && !restart) { std::printf("diagramc: electron_momentum k_s = %.6g\n", k_scale); }
+        // eff_mass_lk and lk_params share one derivative walk per configuration
+        const auto lk_cache {std::make_shared<lk_derivatives::product_cache>()};
         simplemc::measurement_set ms {
             simplemc::measurement {gs_energy_measurement {&cfg, d.p, d.tau_min, d.tau_fixed, nb, in.measurements.sign_free}, "gs_energy"},
             simplemc::measurement {gs_energy_channels_measurement {&cfg, d.p, d.tau_min, d.tau_fixed, nb}, "gs_energy_channels"},
             simplemc::measurement {qp_weights_measurement {&cfg, d.p, d.tau_min, d.tau_fixed, nb, in.measurements.sign_free}, "qp_weights"},
             simplemc::measurement {eff_mass_measurement {&cfg, d.p, d.tau_min, d.tau_fixed, nb}, "eff_mass"},
             simplemc::measurement {eff_mass_uniaxial_measurement {&cfg, d.p, d.tau_min, d.tau_fixed, nb}, "eff_mass_uniaxial"},
-            simplemc::measurement {eff_mass_lk_measurement {&cfg, d.p, d.tau_min, d.tau_fixed, nb}, "eff_mass_lk"},
-            simplemc::measurement {lk_params_measurement {&cfg, d.tau_min, d.tau_fixed, nb}, "lk_params"},
+            simplemc::measurement {eff_mass_lk_measurement {&cfg, d.p, d.tau_min, d.tau_fixed, nb, lk_cache}, "eff_mass_lk"},
+            simplemc::measurement {lk_params_measurement {&cfg, d.tau_min, d.tau_fixed, nb, lk_cache}, "lk_params"},
             simplemc::measurement {green_func_measurement {&cfg, d.p, in.measurements.green_n_bins, in.measurements.boundary_phonons, nb},
                                    "green_func"},
             simplemc::measurement {green_trace_measurement {&cfg, d.p, in.measurements.green_n_bins, in.measurements.boundary_phonons,

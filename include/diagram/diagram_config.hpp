@@ -49,6 +49,11 @@ struct diagram_cfg {
 
     void countSign() { if (current_sign < 0) { ++n_negative; } }
 
+    // Incremented on every accepted update (SignCounter::accepted, which all of them call): two equal values mean the
+    // same diagram, so per-configuration work can be shared between estimators (lk_derivatives::product_cache). Code
+    // that changes the diagram outside the updates (builder, checkpoint load, tests) does not bump it.
+    std::uint64_t generation {0};
+
     // S = sum of the segments' action shifts: the diagram's full electronic trace is
     // diagram_head->right_component.trace() * e^{-S} (the cache holds band-normalised actions). O(N);
     // for tests and diagnostics - the updates only ever need differences of S over the segments they change.

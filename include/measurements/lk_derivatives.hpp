@@ -2,6 +2,7 @@
 #define LK_DERIVATIVES_HPP
 
 #include <array>
+#include <cstdint>
 #include <Eigen/Core>
 #include "diagram/diagram_config.hpp"
 #include "diagram/vertex.hpp"
@@ -66,6 +67,34 @@ struct product {
     std::array<Eigen::Matrix3d, 6> Pab;
 };
 product productDerivatives(const diagram_cfg & cfg);
+
+// productDerivatives of the current configuration, computed once per configuration and shared between the estimators
+// that need it (eff_mass_lk and lk_params): valid while the diagram and diagram_cfg::generation are unchanged. Only for
+// diagrams changed through the updates; after a direct change call invalidate().
+class product_cache {
+public:
+    const product & get(const diagram_cfg & cfg){
+        if (!valid || owner != &cfg || generation != cfg.generation) {
+            value = productDerivatives(cfg);
+            owner = &cfg;
+            generation = cfg.generation;
+            valid = true;
+            ++n_computed;
+        }
+        else { ++n_hits; }
+        return value;
+    }
+    void invalidate(){ valid = false; }
+
+    std::uint64_t n_computed {0};
+    std::uint64_t n_hits {0};
+
+private:
+    product value;
+    const diagram_cfg * owner {nullptr};
+    std::uint64_t generation {0};
+    bool valid {false};
+};
 
 } // namespace lk_derivatives
 

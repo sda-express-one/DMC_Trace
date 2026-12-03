@@ -23,6 +23,7 @@ struct SignCounter {
 
     void accepted(diagram_cfg * cfg) {
         cfg->current_sign *= proposed_sign;
+        ++cfg->generation;
         if (cfg->current_sign < 0) { ++n_negative; }
     }
 
