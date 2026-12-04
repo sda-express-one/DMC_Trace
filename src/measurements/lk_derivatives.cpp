@@ -58,6 +58,7 @@ double phi2(double x, double y, double z){
     double s[3] {x, y, z};
     std::sort(s, s + 3);
     const double spread {s[2] - s[0]};
+    if (spread == 0.) { return 0.5 * std::exp(-s[0]); }        // degenerate bands (A = B, C = 0): f''(x) / 2
     if (spread >= 0.1) {
         // f[x0, x1, x2] = (f[x1, x2] - f[x0, x1]) / (x2 - x0): both terms negative, their difference is spread times
         // the positive result, so at most ~1 digit is lost at the threshold
@@ -68,21 +69,16 @@ double phi2(double x, double y, double z){
     // |delta| < 0.1: the terms fall by > 10x each, 10 of them reach rounding.
     const double m {(s[0] + s[1] + s[2]) / 3.};
     const double d0 {s[0] - m}, d1 {s[1] - m}, d2 {s[2] - m};
-    // h_k(d0, d1, d2) = sum_{i=0..k} d0^i h_{k-i}(d1, d2), h_j(d1, d2) = sum_{l=0..j} d1^l d2^{j-l}
+    // recurrences: h_k(d1, d2) = d2 h_{k-1}(d1, d2) + d1^k,  h_k(d0, d1, d2) = d0 h_{k-1}(d0, d1, d2) + h_k(d1, d2)
     constexpr int K {10};
-    double h2[K + 1];                       // h_j(d1, d2)
-    for (int j {0}; j <= K; ++j) {
-        double sum {0.}, p1 {1.};
-        for (int l {0}; l <= j; ++l) { sum += p1 * std::pow(d2, j - l); p1 *= d1; }
-        h2[j] = sum;
-    }
-    double result {0.}, factorial {2.}, sign {1.};
-    for (int k {0}; k <= K; ++k) {
-        double hk {0.}, p0 {1.};
-        for (int i {0}; i <= k; ++i) { hk += p0 * h2[k - i]; p0 *= d0; }
-        result += sign * hk / factorial;
-        factorial *= static_cast<double>(k + 3);
-        sign = -sign;
+    double p1 {1.}, h12 {1.}, h {1.};       // d1^k, h_k(d1, d2), h_k(d0, d1, d2)
+    double inv_fact {0.5}, result {0.5};    // 1/(k+2)!, the k = 0 term
+    for (int k {1}; k <= K; ++k) {
+        p1 *= d1;
+        h12 = d2 * h12 + p1;
+        h = d0 * h + h12;
+        inv_fact /= static_cast<double>(k + 2);
+        result += (k % 2 != 0 ? -inv_fact : inv_fact) * h;
     }
     return std::exp(-m) * result;
 }
