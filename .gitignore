@@ -27,9 +27,6 @@ literature
 __pycache__
 
 # ignore python scripts
-*.py
-!plot_rhat.py
-!plot_green.py
 
 # ignore jupyter notebooks
 *.ipynb
@@ -57,6 +54,7 @@ runs
 
 # machine-specific build paths (see config.mk)
 config.local.mk
+AGENTS.local.md
 
 # directory for outputs analysis
 local_outputs

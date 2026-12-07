@@ -496,6 +496,18 @@ namespace {
             }
         }
         int failed {0};
+        // electron_momentum's batch means for post-processing: before the collect below, which merges acc in place
+        if (produce && in.measurements_active.at("electron_momentum") && in.measurements.momentum_export_batches > 0) {
+            try {
+                const std::size_t rows {ms.get<electron_momentum_measurement>("electron_momentum")->exportBatches(
+                    comm, in.output.prefix, in.measurements.momentum_export_batches)};
+                if (root) { std::printf("diagramc: electron_momentum batch means exported (%zu rows)\n", rows); }
+            }
+            catch (const std::exception & e) {
+                ++failed;
+                if (root) { std::fprintf(stderr, "diagramc: electron_momentum batches not exported: %s\n", e.what()); }
+            }
+        }
         ms.for_each([&](auto & m){
             if (!produce || !m.is_active()) { return; }
             try {

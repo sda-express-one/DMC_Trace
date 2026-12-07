@@ -92,6 +92,7 @@ struct run_input {
         int momentum_n_bins_r {64};             // electron_momentum: bins of the radial histograms
         int momentum_n_max {8};                 // electron_momentum: sectors N = 0 .. n_max (the last N >= n_max)
         std::size_t momentum_n_batches_3d {64}; // electron_momentum: batches of the 3D accumulator
+        std::size_t momentum_export_batches {128}; // electron_momentum: rows of the exported batch means (0: no export)
     };
 
     struct Thermalization {
@@ -224,6 +225,7 @@ void simplemc_save_input_config(S s, const run_input & in){
     ms.save_at("momentum_n_bins_r", in.measurements.momentum_n_bins_r);
     ms.save_at("momentum_n_max", in.measurements.momentum_n_max);
     ms.save_at("momentum_n_batches_3d", in.measurements.momentum_n_batches_3d);
+    ms.save_at("momentum_export_batches", in.measurements.momentum_export_batches);
 
     auto t {s["thermalization"]};
     t.save_at("enabled", in.thermalization.enabled);
@@ -303,6 +305,7 @@ void simplemc_load_input_config(const S & s, run_input & in){
         ms.try_load_at("momentum_n_bins_r", in.measurements.momentum_n_bins_r);
         ms.try_load_at("momentum_n_max", in.measurements.momentum_n_max);
         ms.try_load_at("momentum_n_batches_3d", in.measurements.momentum_n_batches_3d);
+        ms.try_load_at("momentum_export_batches", in.measurements.momentum_export_batches);
     }
     if (s.has("thermalization")) {
         const auto t {s["thermalization"]};

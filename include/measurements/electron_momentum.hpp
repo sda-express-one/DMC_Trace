@@ -121,6 +121,18 @@ struct electron_momentum_measurement {
     // (collective), with MPI_COMM_NULL over this rank's only
     result3d jackknife3d(MPI_Comm comm) const;
 
+    // Export of the batch means, for the jackknife of derived quantities in post-processing (collective; call it BEFORE
+    // simplemc_mpi_collect, which merges acc in place). Both accumulators see the same samples in the same order, and a
+    // batch of count c always covers the samples [k c, (k + 1) c) of its chain: merged to one common count (the largest
+    // over the ranks, a rank that cannot reach it is dropped, as in jackknife3d) and truncated to the same number of
+    // batches, row k of the two files covers the same samples. The count is doubled until the rows over all ranks are
+    // at most max_rows. The root writes, rows in rank order, batch MEANS with the sign as the last column:
+    //   <prefix>_electron_momentum_batches.npy       shape (B, (n_max + 1)(10 + n_bins_r) + 1), the layout of acc
+    //   <prefix>_electron_momentum_3d_batches.npy    shape (B, n_bins_3d^3 + 1), the layout of acc3d
+    //   <prefix>_electron_momentum_batches.json      the layout, the bin edges, B and the samples per row
+    // Returns B (the same on every rank). Throws on every rank with B < 2 or when the root cannot open the files.
+    std::size_t exportBatches(MPI_Comm comm, const std::string & prefix, std::size_t max_rows) const;
+
     // <prefix>_electron_momentum.dat: '#' metadata, the per-sector scalars, then the radial table; also writes the 3D
     // histogram next to it (write3d, path with ".dat" replaced by "_3d.dat")
     void write(const std::string & path) const;

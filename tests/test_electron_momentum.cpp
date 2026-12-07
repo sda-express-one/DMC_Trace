@@ -10,6 +10,8 @@
 //    the estimator's means must be their ratios to sum s. Exact identities: sum_N Z_N = 1, the radial bins of sector N
 //    sum to Z_N (N >= 1), the 3D cells to 1 - Z_0.
 // 4. Checkpoint round trip: identical results and k_s after save/load into an estimator built with another k_s.
+// 5. exportBatches: the .npy files read back, rows aligned between the two accumulators, equal to their batches merged
+//    to the exported count, and the cap on the number of rows.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -260,6 +262,100 @@ static void round_trip(test::Checks & check){
     check(loaded && full.acc.count() == 0 && full.k_scale == 0.8, "empty smallest-layout checkpoint: ignored by a full estimator");
 }
 
+// a 2D '<f8' .npy as written by npy::writeHeader: shape and data
+static bool read_npy(const fs::path & file, std::size_t & rows, std::size_t & cols, std::vector<double> & data){
+    std::FILE * f {std::fopen(file.c_str(), "rb")};
+    if (f == nullptr) { return false; }
+    unsigned char pre[10];
+    bool ok {std::fread(pre, 1, 10, f) == 10 && pre[0] == 0x93 && pre[6] == 1 && pre[7] == 0};
+    std::string header;
+    if (ok) {
+        header.resize(static_cast<std::size_t>(pre[8]) | (static_cast<std::size_t>(pre[9]) << 8));
+        ok = std::fread(header.data(), 1, header.size(), f) == header.size() && (10 + header.size()) % 64 == 0
+             && header.find("'descr': '<f8'") != std::string::npos && header.back() == '\n';
+    }
+    if (ok) {
+        const auto open {header.find("'shape': (")};
+        ok = open != std::string::npos
+             && std::sscanf(header.c_str() + open + 10, "%zu, %zu)", &rows, &cols) == 2;
+    }
+    if (ok) {
+        data.resize(rows * cols);
+        ok = std::fread(data.data(), sizeof(double), data.size(), f) == data.size() && std::fgetc(f) == EOF;
+    }
+    std::fclose(f);
+    return ok;
+}
+
+// exportBatches (one rank): aligned rows (the same samples in both files: equal sign column, and the 3D cells of every
+// row sum to sum_{N >= 1} Z_N of the matching radial row), rows equal to the accumulators' batches merged to the
+// exported count, and the cap on the rows
+static void export_batches(test::Checks & check){
+    const std::array<double, 3> p {0.03, 0., -0.02};
+    const int n_max {3}, nr {6}, n3 {4};
+    Chain c {9191ULL, p};
+    EM m {&c.d.cfg, p, 0., false, 32, 0.7, n3, nr, n_max, 8};       // acc and acc3d with different batch numbers
+    for (long step {0}; step < 200000; ++step) {
+        c.step();
+        if (step % 3 == 0) { c.d.cfg.diagram_head->right_component *= -1.; }  // exercise the sign column
+        m.measure();
+        if (step % 3 == 0) { c.d.cfg.diagram_head->right_component *= -1.; }
+    }
+    const fs::path dir {fs::temp_directory_path()};
+    const std::string prefix {(dir / "dmc_test_em_export").string()};
+    const fs::path fa {prefix + "_electron_momentum_batches.npy"}, f3 {prefix + "_electron_momentum_3d_batches.npy"},
+                   fj {prefix + "_electron_momentum_batches.json"};
+
+    bool all_ok {true};
+    double worst_rule {0.}, worst_mean {0.};
+    std::size_t rows_big {0}, rows_cap {0};
+    for (const std::size_t max_rows : {std::size_t {1000}, std::size_t {5}}) {
+        const std::size_t B {m.exportBatches(MPI_COMM_NULL, prefix, max_rows)};
+        std::size_t ra {0}, ca {0}, r3 {0}, c3 {0};
+        std::vector<double> A, A3;
+        all_ok = all_ok && read_npy(fa, ra, ca, A) && read_npy(f3, r3, c3, A3) && fs::exists(fj)
+                 && ra == B && r3 == B && ca == static_cast<std::size_t>(m.indexSign() + 1)
+                 && c3 == static_cast<std::size_t>(m.nCells() + 1) && B <= max_rows && B >= 2;
+        if (!all_ok) { break; }
+        (max_rows == 1000 ? rows_big : rows_cap) = B;
+
+        for (std::size_t b {0}; b < B; ++b) {
+            const double * x {A.data() + b * ca};
+            const double * y {A3.data() + b * c3};
+            double z1 {0.}, cells {0.};
+            for (int N {1}; N <= n_max; ++N) { z1 += x[m.indexSector(N)]; }
+            for (std::size_t i {0}; i + 1 < c3; ++i) { cells += y[i]; }
+            all_ok = all_ok && x[ca - 1] == y[c3 - 1];
+            worst_rule = std::max(worst_rule, std::abs(cells - z1));
+        }
+        // the row means against the accumulators' own batches at the same count: the samples per row from the file
+        std::FILE * jf {std::fopen(fj.c_str(), "r")};
+        unsigned long long per_row {0};
+        if (jf != nullptr) {
+            char line[256];
+            while (std::fgets(line, sizeof line, jf) != nullptr) { std::sscanf(line, " \"samples_per_row\": %llu", &per_row); }
+            std::fclose(jf);
+        }
+        all_ok = all_ok && per_row > 0 && per_row % m.acc.batch_count() == 0 && per_row % m.acc3d.batch_count() == 0;
+        if (!all_ok) { break; }
+        auto ba {m.acc.batches()}, b3 {m.acc3d.batches()};
+        simplemc::merge_batches(static_cast<std::size_t>(per_row / m.acc.batch_count()), ba);
+        simplemc::merge_batches(static_cast<std::size_t>(per_row / m.acc3d.batch_count()), b3);
+        all_ok = all_ok && ba.size() >= B && b3.size() >= B;
+        for (std::size_t b {0}; all_ok && b < B; ++b) {
+            const Eigen::VectorXd ma {ba[b].mean()}, m3 {b3[b].mean()};
+            for (std::size_t i {0}; i < ca; ++i) { worst_mean = std::max(worst_mean, std::abs(ma(static_cast<Eigen::Index>(i)) - A[b * ca + i])); }
+            for (std::size_t i {0}; i < c3; ++i) { worst_mean = std::max(worst_mean, std::abs(m3(static_cast<Eigen::Index>(i)) - A3[b * c3 + i])); }
+        }
+    }
+    fs::remove(fa);
+    fs::remove(f3);
+    fs::remove(fj);
+    check(all_ok && worst_rule < 1e-12 && worst_mean < 1e-14 && rows_cap <= 5 && rows_cap < rows_big,
+          "exportBatches: .npy shapes, aligned rows (sign column equal, 3D cells sum to sum_{N>=1} Z_N: %.1e), rows = "
+          "the batches merged to the exported count (%.1e), cap %zu -> %zu rows", worst_rule, worst_mean, rows_big, rows_cap);
+}
+
 int main(){
     test::Checks check {"electron_momentum: time-averaged n(k) per phonon sector"};
     test::setLK(test::AlAs);
@@ -267,5 +363,6 @@ int main(){
     sectors(check);
     bookkeeping(check);
     round_trip(check);
+    export_batches(check);
     return check.exit_code();
 }

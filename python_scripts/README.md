@@ -23,6 +23,7 @@ own marker shape, so series can be told apart without color.
 |---|---|---|
 | `plot_rhat.py` | `<prefix>_rhat.dat` | the thermalization history: R̂ and ESS per monitored scalar |
 | `plot_green.py` | `<prefix>_green_trace.dat`, `_green_func.dat`, `_green_laguerre.dat` (+ `_cov.dat`) | G(p, τ), the Laguerre coefficients, and a tail fit for E₀ and Z |
+| `momentum_analysis.py` | `<prefix>_electron_momentum_batches.npy`, `_3d_batches.npy`, `_batches.json` (+ `_input.json`, `_gs_energy.dat`, `_qp_weights.dat`) | n(k) checks and derived quantities, each with a batch-level jackknife error |
 
 ---
 
@@ -134,3 +135,41 @@ python plot_green.py out/run_green_trace.dat out/run_green_laguerre.dat --L 10 2
 # matrix elements in the band and orbital bases
 python plot_green.py out/run_green_func.dat --comp G_00 G_11 G_xx G_zz
 ```
+
+---
+
+## `momentum_analysis.py`: electron momentum distribution
+
+```
+python momentum_analysis.py PREFIX [-o out.pdf] [--show] [--nfit 4] [--xmax X] [--full M]
+python momentum_analysis.py --selftest
+```
+
+It reads the batch means that `diagramc` exports for `electron_momentum` when `measurements.momentum_export_batches`
+is above 0 (default 128 rows). There are two arrays with **the same rows**: the per-sector accumulator and the 3D
+grid, each with the mean sign as its last column. A JSON sidecar holds the layout and the bin edges. Runs made before
+the export existed don't have these files.
+
+Every derived quantity gets the delete-one-batch jackknife over the rows. So its error includes the correlations
+between cells, sectors and the sign, which the per-entry errors in the `.dat` files leave out
+(`latex_notes/electron_momentum_histograms.tex`, Sec. "Errors").
+
+It writes the summary to `<prefix>_momentum_analysis.txt` (also printed) and the figure to `<prefix>_momentum.pdf`.
+
+| Block | Content |
+|---|---|
+| scalars | Z_N^t, N̄ = Σ N Z_N, ⟨q²⟩ (exact) and its binned value, ⟨q²⟩_N/Z_N, the three sum rules |
+| virial | E₀ = ωN̄ − 3⟨k²⟩/2m against `gs_energy`. Simple Fröhlich only: A = B, C = 0, one branch, p = 0 |
+| qp_weights | the time-averaged Z_N^t against the boundary Z_N, with pulls |
+| first order | the N = 1 shell shape W₁(j)/Z₁ against the exact first-order shells (simple Fröhlich) |
+| soft phonon | c of n₁ ≈ c/q² from a linear fit over the lowest `--nfit` shells; c/Z₀ against α/(2√2π²√(mω)) |
+| ρ̄(x) | the angle-averaged one-body density matrix and its N = 1 and N > 1 parts, with the bin bound and the 2π²c/x tail |
+| 3D | the axis marginals; ρ̃ along the axes (Re and Im); the cubic harmonics on 8 coarse shells against an isotropic reference built from the run's own radial histogram; at p = 0, a χ² of 9 numbers that cubic symmetry sets to zero |
+
+| Option | Meaning |
+|---|---|
+| `--nfit` | shells in the fit of c (default 4) |
+| `--xmax` | largest x of the transforms (default min(n_r/4k_s, 20/k_s)) |
+| `--full M` | also the full 3D transform on an M³ grid (mean only; M is made odd so that x = 0 is on the grid) |
+| `--selftest` | checks the jackknife and the transforms on synthetic data, then exits |
+

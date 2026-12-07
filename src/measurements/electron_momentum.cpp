@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include "diagram/vertex.hpp"
 #include "diagram/vertex_manager.hpp"
+#include "io/npy.hpp"
 
 // ---------------------------------------------------------------------------------------------------------------------
 // bounded map
@@ -320,6 +321,139 @@ void electron_momentum_measurement::write3d(const std::string & path) const {
         }
     }
     std::fclose(f);
+}
+
+std::size_t electron_momentum_measurement::exportBatches(MPI_Comm comm, const std::string & prefix, std::size_t max_rows) const {
+    const bool mpi {comm != MPI_COMM_NULL};
+    int rank {0}, size {1};
+    if (mpi) {
+        MPI_Comm_rank(comm, &rank);
+        MPI_Comm_size(comm, &size);
+    }
+    const bool root {rank == 0};
+    using batch_vec = decltype(acc.batches());
+
+    // merge v (batches of count cur) to count target, a power-of-2 multiple; empty if it cannot be reached
+    const auto merge_to {[](batch_vec & v, std::uint64_t cur, std::uint64_t target){
+        if (v.empty() || cur == 0 || target % cur != 0 || v.size() < target / cur) { v.clear(); return; }
+        simplemc::merge_batches(static_cast<std::size_t>(target / cur), v);
+    }};
+    const auto sum_ranks {[&](std::uint64_t x){
+        if (mpi) { simplemc::mpi::all_reduce_in_place(x, MPI_SUM, comm); }
+        return x;
+    }};
+
+    // the common count, then aligned rows; double the count until the rows fit
+    batch_vec a {acc.batches()}, a3 {acc3d.batches()};
+    const std::uint64_t ca {a.empty() ? 0 : acc.batch_count()}, c3 {a3.empty() ? 0 : acc3d.batch_count()};
+    std::uint64_t count {std::max(ca, c3)};
+    if (mpi) { simplemc::mpi::all_reduce_in_place(count, MPI_MAX, comm); }
+    merge_to(a, ca, count);
+    merge_to(a3, c3, count);
+    std::size_t n {std::min(a.size(), a3.size())};
+    std::uint64_t total {sum_ranks(n)};
+    while (total > max_rows) {
+        a.resize(n);
+        a3.resize(n);
+        merge_to(a, count, 2 * count);
+        merge_to(a3, count, 2 * count);
+        count *= 2;
+        n = std::min(a.size(), a3.size());
+        total = sum_ranks(n);
+    }
+    if (total < 2) { throw std::runtime_error("electron_momentum_measurement::exportBatches: fewer than 2 aligned batches"); }
+    a.resize(n);
+    a3.resize(n);
+    std::vector<std::uint64_t> ns(static_cast<std::size_t>(size), n);
+    if (mpi) {
+        const std::uint64_t mine {n};
+        MPI_Allgather(&mine, 1, MPI_UINT64_T, ns.data(), 1, MPI_UINT64_T, comm);
+    }
+
+    // the root opens the files; every rank learns whether it could
+    const std::string path {prefix + "_electron_momentum_batches.npy"}, path3d {prefix + "_electron_momentum_3d_batches.npy"};
+    const auto cols {static_cast<std::size_t>(indexSign() + 1)}, cols3d {static_cast<std::size_t>(nCells() + 1)};
+    std::FILE * f {nullptr};
+    std::FILE * f3 {nullptr};
+    int ok {1};
+    if (root) {
+        f = std::fopen(path.c_str(), "wb");
+        f3 = std::fopen(path3d.c_str(), "wb");
+        ok = f != nullptr && f3 != nullptr && npy::writeHeader(f, total, cols) && npy::writeHeader(f3, total, cols3d);
+    }
+    if (mpi) { MPI_Bcast(&ok, 1, MPI_INT, 0, comm); }
+    if (!ok) {
+        if (f != nullptr) { std::fclose(f); }
+        if (f3 != nullptr) { std::fclose(f3); }
+        throw std::runtime_error("electron_momentum_measurement::exportBatches: cannot write " + path + " / " + path3d);
+    }
+
+    // this rank's rows (batch means), then the root writes them rank by rank: its peak memory is one rank's rows
+    const auto rows {[](const batch_vec & v, std::size_t c){
+        std::vector<double> out(v.size() * c);
+        for (std::size_t i {0}; i < v.size(); ++i) {
+            const Eigen::VectorXd m {v[i].mean()};
+            std::copy(m.data(), m.data() + c, out.begin() + static_cast<std::ptrdiff_t>(i * c));
+        }
+        return out;
+    }};
+    std::vector<double> buf {rows(a, cols)}, buf3d {rows(a3, cols3d)};
+    bool written {true};
+    for (int r {0}; r < size; ++r) {
+        const auto nr {static_cast<std::size_t>(ns[static_cast<std::size_t>(r)])};
+        if (nr == 0) { continue; }
+        if (r > 0 && root) {
+            buf.resize(nr * cols);
+            buf3d.resize(nr * cols3d);
+            MPI_Recv(buf.data(), static_cast<int>(buf.size()), MPI_DOUBLE, r, 0, comm, MPI_STATUS_IGNORE);
+            MPI_Recv(buf3d.data(), static_cast<int>(buf3d.size()), MPI_DOUBLE, r, 1, comm, MPI_STATUS_IGNORE);
+        }
+        else if (r > 0 && r == rank) {
+            MPI_Send(buf.data(), static_cast<int>(buf.size()), MPI_DOUBLE, 0, 0, comm);
+            MPI_Send(buf3d.data(), static_cast<int>(buf3d.size()), MPI_DOUBLE, 0, 1, comm);
+        }
+        if (root) {
+            written = written && std::fwrite(buf.data(), sizeof(double), buf.size(), f) == buf.size()
+                              && std::fwrite(buf3d.data(), sizeof(double), buf3d.size(), f3) == buf3d.size();
+        }
+    }
+    if (!root) { return static_cast<std::size_t>(total); }
+    written = (std::fclose(f) == 0) && written;
+    written = (std::fclose(f3) == 0) && written;
+
+    // the sidecar: layout and bin edges (infinite edges as 1e999, which JSON parsers read as infinity)
+    const std::string jpath {prefix + "_electron_momentum_batches.json"};
+    std::FILE * j {std::fopen(jpath.c_str(), "w")};
+    if (j == nullptr) { written = false; }
+    else {
+        const auto num {[](double x){
+            char s[32];
+            if (std::isinf(x)) { std::snprintf(s, sizeof s, "%s1e999", x < 0. ? "-" : ""); }
+            else { std::snprintf(s, sizeof s, "%.17g", x); }
+            return std::string {s};
+        }};
+        int ranks_used {0};
+        for (const auto x : ns) { ranks_used += x > 0 ? 1 : 0; }
+        std::fprintf(j, "{\n  \"rows\": %llu,\n  \"samples_per_row\": %llu,\n  \"ranks\": %d,\n  \"ranks_used\": %d,\n",
+                     static_cast<unsigned long long>(total), static_cast<unsigned long long>(count), size, ranks_used);
+        std::fprintf(j, "  \"p\": [%s, %s, %s],\n  \"tau_fixed\": %s,\n  \"tau_min\": %s,\n  \"k_scale\": %s,\n",
+                     num(p[0]).c_str(), num(p[1]).c_str(), num(p[2]).c_str(), tau_fixed ? "true" : "false",
+                     num(tau_min).c_str(), num(k_scale).c_str());
+        std::fprintf(j, "  \"n_max\": %d,\n  \"n_bins_r\": %d,\n  \"n_bins_3d\": %d,\n", n_max, n_bins_r, n_bins_3d);
+        std::fprintf(j, "  \"columns\": %zu,\n  \"columns_3d\": %zu,\n  \"sector_size\": %d,\n  \"index_sign\": %d,\n"
+                        "  \"index_sign_3d\": %d,\n", cols, cols3d, sectorSize(), indexSign(), nCells());
+        std::fprintf(j, "  \"sector_layout\": [\"Z\", \"kx\", \"ky\", \"kz\", \"kxx\", \"kyy\", \"kzz\", \"kxy\", \"kxz\", \"kyz\", "
+                        "\"radial[n_bins_r]\"],\n  \"cell_index\": \"(ix * n_bins_3d + iy) * n_bins_3d + iz, of q = k - p\",\n");
+        const bounded_map rm {radialMap()}, am {axisMap()};
+        std::fprintf(j, "  \"radial_edges\": [");
+        for (int i {0}; i <= n_bins_r; ++i) { std::fprintf(j, "%s%s", i ? ", " : "", num(rm.edge(i)).c_str()); }
+        std::fprintf(j, "],\n  \"axis_edges\": [");
+        for (int i {0}; i <= n_bins_3d; ++i) { std::fprintf(j, "%s%s", i ? ", " : "", num(am.edge(i)).c_str()); }
+        std::fprintf(j, "]\n}\n");
+        written = (std::fclose(j) == 0) && written;
+    }
+    if (!written) { throw std::runtime_error("electron_momentum_measurement::exportBatches: write error on " + prefix + "_*batches*"); }
+    return static_cast<std::size_t>(total);
 }
 
 void simplemc_mpi_collect(const simplemc::mpi::communicator & comm, electron_momentum_measurement & m){

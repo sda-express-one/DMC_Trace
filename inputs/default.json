@@ -24,6 +24,7 @@
             "green_n_bins": 100,
             "laguerre_l_max": 40,
             "laguerre_scale": 0.0,
+            "momentum_export_batches": 128,
             "momentum_n_batches_3d": 64,
             "momentum_n_bins_3d": 32,
             "momentum_n_bins_r": 64,
