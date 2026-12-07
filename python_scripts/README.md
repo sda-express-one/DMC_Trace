@@ -2,8 +2,8 @@
 
 These scripts read the output files of `diagramc`.
 
-They need `numpy` and `matplotlib`, and `plot_green.py` also needs `scipy`. Those packages are installed in the conda
-environment `env00`:
+They need `numpy` and `matplotlib`, and `plot_green.py` also needs `scipy` (as does
+`momentum_analysis.py --hotelling`). Those packages are installed in the conda environment `env00`:
 
 ```
 conda_enable
@@ -141,7 +141,7 @@ python plot_green.py out/run_green_func.dat --comp G_00 G_11 G_xx G_zz
 ## `momentum_analysis.py`: electron momentum distribution
 
 ```
-python momentum_analysis.py PREFIX [-o out.pdf] [--show] [--nfit 4] [--xmax X] [--full M]
+python momentum_analysis.py PREFIX [-o out.pdf] [--show] [--nfit 4] [--xmax X] [--full M] [--hotelling]
 python momentum_analysis.py --selftest
 ```
 
@@ -171,5 +171,12 @@ It writes the summary to `<prefix>_momentum_analysis.txt` (also printed) and the
 | `--nfit` | shells in the fit of c (default 4) |
 | `--xmax` | largest x of the transforms (default min(n_r/4k_s, 20/k_s)) |
 | `--full M` | also the full 3D transform on an M³ grid (mean only; M is made odd so that x = 0 is on the grid) |
-| `--selftest` | checks the jackknife and the transforms on synthetic data, then exits |
+| `--hotelling` | also the p-value of the cubic-symmetry χ² from Hotelling's T² test, with the plain χ²₉ p-value next to it; needs scipy (see below) |
+| `--selftest` | checks the jackknife, the transforms and (with scipy) the Hotelling p-values on synthetic data, then exits |
+
+The χ² uses a covariance estimated from the same B rows, so the χ²₉ distribution makes it look too significant.
+For these linear sums the χ² is exactly Hotelling's T², and F = (B − 9)/(9(B − 1))·T² follows F(9, B − 9) when
+the true values are zero. `--hotelling` reports that p-value. Example: AlAs at B = 99 gives χ² = 19.6, plain p = 0.020,
+Hotelling p = 0.048. The figure's symmetry panel then shows p_F in its title. Only this option and the self-test
+import scipy.
 

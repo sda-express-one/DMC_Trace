@@ -24,10 +24,12 @@ What is computed (q = k - p):
   rho_bar(x)  the angle-averaged one-body density matrix (exact shell transform), N = 1 and N > 1 parts, the bin bound,
               and the tail 2 pi^2 c / x;
   3D          the axis marginals, rho~ along the axes (Re, Im), the cubic harmonics <K4>, <K6> per shell, and at p = 0 a
-              chi^2 of 9 O_h-odd numbers (dipoles, the xyz octupole, the axis-exchange and off-diagonal quadrupoles).
+              chi^2 of 9 O_h-odd numbers (dipoles, the xyz octupole, the axis-exchange and off-diagonal quadrupoles);
+              with --hotelling also its p-value from Hotelling's T^2 test (F distribution; needs scipy), which accounts
+              for the covariance being estimated from the same B rows.
 
 Usage:
-  python momentum_analysis.py PREFIX [-o out.pdf] [--show] [--nfit 4] [--xmax X] [--full M]
+  python momentum_analysis.py PREFIX [-o out.pdf] [--show] [--nfit 4] [--xmax X] [--full M] [--hotelling]
   python momentum_analysis.py --selftest
 Writes <prefix>_momentum_analysis.txt (the summary, also printed) and <prefix>_momentum.pdf.
 """
@@ -88,6 +90,17 @@ class Batches:
             dd = d.reshape(self.B, -1)
             return value, err, fac * dd.T @ dd
         return value, err
+
+
+def hotelling_pvalue(t2, p, B):
+    """One-sample Hotelling test. t2 = S^T C^-1 S with C the jackknife covariance of p linear sums over B rows (exactly
+    Hotelling's T^2). Under a zero mean (rows independent, Gaussian), F = (B - p)/(p (B - 1)) T^2 ~ F(p, B - p).
+    Returns (F, p-value); nan for B <= p."""
+    from scipy import stats          # here: scipy is needed only with --hotelling and by the self-test
+    if B <= p:
+        return math.nan, math.nan
+    F = (B - p) / (p * (B - 1)) * t2
+    return F, float(stats.f.sf(F, p, B - p))
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -236,7 +249,7 @@ def cubic_k6(u):
 # --------------------------------------------------------------------------------------------------------------------
 # the analysis
 
-def analyse(run, nfit=4, xmax=None, full=0):
+def analyse(run, nfit=4, xmax=None, full=0, hotelling=False):
     B = run.batches
     out = {"lines": [], "plots": {}}
     L = out["lines"]
@@ -450,6 +463,12 @@ def analyse(run, nfit=4, xmax=None, full=0):
         pr(f"  O_h test at Gamma: 9 numbers that vanish by cubic symmetry, chi^2 = {chi2:.2f} for 9 dof "
            f"(B = {B.B} rows: the covariance itself has a ~{100 / math.sqrt(2 * (B.B - 1)):.0f}% error)")
         pr("    " + "  ".join(f"{n}: {v / e:+.2f}s" for n, v, e in zip(out["sym"][0], sv, se)))
+        if hotelling:
+            from scipy import stats
+            F, p_F = hotelling_pvalue(chi2, len(tests), B.B)
+            out["sym_hotelling"] = (F, p_F)
+            pr(f"    Hotelling (covariance from the B rows): F({len(tests)}, {B.B - len(tests)}) = {F:.3f}, p = {p_F:.3f};  "
+               f"plain chi^2_{len(tests)} p = {stats.chi2.sf(chi2, len(tests)):.3f}")
     else:
         pr("  symmetry tests: only implemented at p = 0 (O_h); at p != 0 use the little group")
     pr()
@@ -541,7 +560,11 @@ def plot(run, res, path, show):
         a.errorbar(np.arange(len(names)), sv / se, np.ones(len(names)), fmt="o", color=c0, ms=4)
         a.axhline(0, color=MUTED, lw=0.8)
         a.set_xticks(np.arange(len(names)), names, rotation=45, ha="right")
-        a.set_ylabel("value / error"); a.set_title(f"$O_h$-odd numbers, $\\chi^2 = {chi2:.1f}$ / 9")
+        a.set_ylabel("value / error")
+        title = f"$O_h$-odd numbers, $\\chi^2 = {chi2:.1f}$ / 9"
+        if "sym_hotelling" in res:
+            title += f", $p_F = {res['sym_hotelling'][1]:.3f}$"
+        a.set_title(title)
     else:
         x_, ra, ra_e = res["rho_axes"]
         for i, lab in enumerate("xyz"):
@@ -610,6 +633,28 @@ def selftest():
     good = abs(fo.sum() - 1.) < 1e-12
     print(f"  [{'PASS' if good else 'FAIL'}] first-order shells sum to 1 ({fo.sum():.15f})")
     ok &= good
+
+    # 5. Hotelling p-values of the O_h-type chi^2 (jackknife covariance of p linear sums) are uniform under a zero mean
+    try:
+        from scipy import stats
+    except ImportError:
+        print("  [SKIP] Hotelling p-values: scipy not available")
+        return ok
+    n_sets, Bh, p = 2000, 40, 9
+    L = rng.normal(size=(p, p)) / math.sqrt(p) + np.eye(p)                  # correlated columns
+    pv, pchi = np.empty(n_sets), np.empty(n_sets)
+    for i in range(n_sets):
+        X = rng.normal(size=(Bh, p)) @ L.T
+        v, _, c = Batches(np.hstack([X, np.ones((Bh, 1))])).jackknife(lambda x, _: x, cov=True)
+        t2 = float(v @ np.linalg.solve(c, v))
+        pv[i] = hotelling_pvalue(t2, p, Bh)[1]
+        pchi[i] = stats.chi2.sf(t2, p)
+    frac, tol = np.mean(pv < 0.05), 3 * math.sqrt(0.05 * 0.95 / n_sets)
+    good = abs(frac - 0.05) < tol and abs(pv.mean() - 0.5) < 0.02
+    print(f"  [{'PASS' if good else 'FAIL'}] Hotelling p-values uniform under a zero mean ({n_sets} sets of B = {Bh}): "
+          f"P(p < 0.05) = {frac:.3f} (0.05 +- {tol:.3f}), mean p = {pv.mean():.3f};  plain chi^2: P(p < 0.05) = "
+          f"{np.mean(pchi < 0.05):.3f}")
+    ok &= good
     return ok
 
 
@@ -623,6 +668,8 @@ def main():
     ap.add_argument("--nfit", type=int, default=4, help="shells in the fit of c (default 4)")
     ap.add_argument("--xmax", type=float, default=None, help="largest x of the transforms (default min(n_r/4k_s, 20/k_s))")
     ap.add_argument("--full", type=int, default=0, help="also the full 3D transform on an M^3 grid (mean only)")
+    ap.add_argument("--hotelling", action="store_true",
+                    help="also the Hotelling F-test p-value of the O_h chi^2 (needs scipy)")
     ap.add_argument("--selftest", action="store_true", help="run the self-test and exit")
     args = ap.parse_args()
     if args.selftest:
@@ -631,7 +678,7 @@ def main():
     if not args.prefix:
         ap.error("a prefix is required (or --selftest)")
     run = Run(args.prefix)
-    res = analyse(run, nfit=args.nfit, xmax=args.xmax, full=args.full)
+    res = analyse(run, nfit=args.nfit, xmax=args.xmax, full=args.full, hotelling=args.hotelling)
     text = "\n".join(res["lines"])
     print(text)
     Path(args.prefix + "_momentum_analysis.txt").write_text(text + "\n")
