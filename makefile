@@ -61,6 +61,15 @@ $(BUILD_DIR)/%.o: $(SRC_DIR)/%.cpp | $(BUILD_DIR)
 $(BUILD_DIR) $(BIN_DIR):
 	mkdir -p $@
 
+# diagnostic tool (tests/tools/mixing_trace.cpp): the release objects without diagramc's main
+TRACE = $(BIN_DIR)/mixing_trace
+trace: $(TRACE)
+
+$(TRACE): tests/tools/mixing_trace.cpp $(filter-out $(BUILD_DIR)/main.o,$(OBJECTS)) | $(BIN_DIR)
+	$(CXX) $(CXXFLAGS) $(filter %.cpp %.o,$^) -o $@ $(LDFLAGS)
+
+-include $(TRACE).d
+
 # convenience targets
 debug:
 	$(MAKE) BUILD=debug
@@ -74,4 +83,4 @@ clean:
 cleanall:
 	rm -rf build/ $(BIN_DIR)
 
-.PHONY: all debug release clean cleanall
+.PHONY: all trace debug release clean cleanall

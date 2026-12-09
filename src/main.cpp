@@ -59,6 +59,7 @@
 #include <simplemc/mpi/environment.hpp>
 #include <simplemc/random/seed_rng.hpp>
 #include <simplemc/random/xoshiro256.hpp>
+#include "diagram/chain.hpp"
 #include "diagram/diagram_builder.hpp"
 #include "diagram/diagram_config.hpp"
 #include "diagram/diagram_io.hpp"
@@ -84,51 +85,6 @@
 #include "updates/dmc_update_set.hpp"
 
 namespace {
-    // The chain's state. Members in construction order (the managers and the config point at the members before
-    // them); never moved, since the updates and the estimators keep pointers to cfg.
-    struct Chain {
-        simplemc::xoshiro256ss rng;
-        VertexPointerManager internal;
-        VertexPointerManager external;
-        PhononModeManager modes;
-        diagram_cfg cfg;
-
-        Chain(const run_input & in, int rank)
-            : rng(),
-              internal(2 * in.diagram.max_internal_lines, &rng),
-              external(2 * in.diagram.max_external_lines, &rng),
-              modes(static_cast<int>(in.model.ph_energy.size()), in.phononModes(), &rng),
-              cfg(in.diagram.p, in.diagram.tau_max, in.diagram.mu, &internal, &external, &modes)
-        {
-            simplemc::seed_rng(rng, rank, in.rng.seed);
-        }
-
-        Chain(const Chain &) = delete;
-        Chain & operator=(const Chain &) = delete;
-    };
-
-    // the starting diagram: even ranks the bare propagator, odd ranks a random one (if start.random_start)
-    void start(Chain & c, const run_input & in, int rank){
-        const double tau_D {in.diagram.tau_D_start};
-        if (in.start.random_start && rank % 2 == 1) {
-            simplemc::xoshiro256ss builder;
-            simplemc::seed_rng(builder, rank, in.rng.seed ^ 0x5bd1e9955bd1e995ULL);
-            const numerical::SanitizeReport rep {diagram_builder::randomDiagram(c.cfg, builder, in.diagram.p, tau_D,
-                                                                                in.randomDiagramSpec())};
-            const double trace {c.cfg.diagram_head->right_component.trace()};
-            if (!rep.clean() || !std::isfinite(trace) || trace == 0.) {
-                throw std::runtime_error("rank " + std::to_string(rank) + ": no usable random start diagram (narrow the start ranges)");
-            }
-        }
-        else {
-            diagram_builder::reset(c.cfg, tau_D);
-            diagram_builder::assignMomenta(c.cfg, in.diagram.p);
-            if (!diagram_builder::finalize(c.cfg).clean()) {
-                throw std::runtime_error("rank " + std::to_string(rank) + ": the bare propagator is not a clean diagram");
-            }
-        }
-    }
-
     simplemc::progress_printer progress(const char * label, std::uint64_t max_steps, double max_time, bool root){
         // budgets: 0 disables one. The step budget is shown when there is one (production runs are capped by steps;
         // a time limit is then only a safeguard), else the time budget. One line per 5%, no '\r' redraws: the output
@@ -273,7 +229,7 @@ namespace {
             ++meta.jobs;
         }
         else {
-            start(chain, in, rank);
+            startChain(chain, in, rank);
         }
         dmc_update_set us {makeUpdateSet(&cfg, &chain.rng, in.update_weights)};
         simplemc::metropolis_kernel kernel {us};
