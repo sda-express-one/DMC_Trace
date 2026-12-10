@@ -24,6 +24,7 @@ own marker shape, so series can be told apart without color.
 | `plot_rhat.py` | `<prefix>_rhat.dat` | the thermalization history: R̂ and ESS per monitored scalar |
 | `plot_green.py` | `<prefix>_green_trace.dat`, `_green_func.dat`, `_green_laguerre.dat` (+ `_cov.dat`) | G(p, τ), the Laguerre coefficients, and a tail fit for E₀ and Z |
 | `momentum_analysis.py` | `<prefix>_electron_momentum_batches.npy`, `_3d_batches.npy`, `_batches.json` (+ `_input.json`, `_gs_energy.dat`, `_qp_weights.dat`) | n(k) checks and derived quantities, each with a batch-level jackknife error |
+| `mixing_analysis.py` | `<prefix>_rank<r>.npy`, `_columns.json` (+ `_snapshots_rank<r>.jsonl`) from `bin/mixing_trace` | autocorrelation and τ_int of the monitored scalars, acceptance per update, the extreme-n_int diagrams |
 
 ---
 
@@ -180,3 +181,60 @@ the true values are zero. `--hotelling` reports that p-value. Example: AlAs at B
 Hotelling p = 0.048. The figure's symmetry panel then shows p_F in its title. Only this option and the self-test
 import scipy.
 
+
+---
+
+## `mixing_analysis.py`: autocorrelation and acceptance of the chains
+
+```
+python mixing_analysis.py PREFIX [--burn STEPS] [--sokal 5] [-o out.pdf] [--show]
+python mixing_analysis.py --selftest
+```
+
+It reads the time series written by `bin/mixing_trace` (built with `make trace`; usage at the top of
+`tests/tools/mixing_trace.cpp`). That tool runs the chains exactly as `diagramc` builds them, without thermalization,
+and every `every` steps records the monitored scalars (n_int, n_ext, Y²/τ, rms_w, rms_k, energy) and the cumulative
+counters of every update. A file cut short by a killed run is read up to its last complete row.
+
+The rows before `--burn` (default: the first 10% of the run) are discarded. It writes the summary to
+`<prefix>_mixing.txt` (also printed) and the figure to `<prefix>_mixing.pdf`.
+
+| Block | Content |
+|---|---|
+| per scalar | the chains' means and spread, a plain R̂, τ_int in steps (three estimates, below) and the ESS over all chains |
+| correlations | of n_int with each other scalar: of the raw series, and of block means at the n_int τ_int (the slow components) |
+| acceptance | per update over the analysed window, per time block, and add/rm of internal lines against n_int |
+| random walk | τ_RW = 2σ²/D for n_int from the add/rm rates, against the measured τ_int (below) |
+| snapshots | the largest- and smallest-n_int diagrams of every chain: lines, line lengths, \|w\|, rms_k, energy |
+
+The three τ_int estimates:
+
+- **`tau_glob`:** ρ(t) from the deviations from the mean over **all** chains, with Sokal's automatic window (the
+  smallest W ≥ c·τ_int(W), c = `--sokal`). Chains that sit at different values for the whole run leave a plateau in
+  this ρ(t), and the window then does not close within half the series. The summary marks that with `>`: a lower
+  bound, the run is too short for this mode.
+- **`tau_within`:** the same with each chain's own mean, so only the decorrelation inside a chain. When it is much
+  smaller than `tau_glob`, the chains are stuck in different places.
+- **`tau_block`:** blocking, τ_block(b) = b·var(block means)/var(x) at the longest block length with at least 16
+  blocks. It plateaus at τ_int once the blocks are much longer than τ_int.
+
+ESS = (total rows) / τ_int, with τ_int in rows.
+
+**Random-walk benchmark.** Only add/rm of internal lines change n_int, by ±1, so the accepted rates per step give a
+diffusion constant D = (r_add + r_rm)/2. A confined diffusion with the observed variance σ² of n_int would have
+τ_RW = 2σ²/D (an Ornstein–Uhlenbeck process). The ratio τ_glob/τ_RW near 1 means n_int is slow on its own; much
+larger than 1 means n_int follows a slower hidden coordinate, and better add/rm moves would not help. The script
+first checks the identity Σ(accepted add − accepted rm) = Σ Δn_int, which proves that no other update changes n_int.
+Derivation and caveats: `latex_notes/mixing_diagnostics.tex`.
+
+| Panel | Shows |
+|---|---|
+| (a) | n_int per chain against the step |
+| (b) | ρ(t) of every scalar (global mean), log lag axis |
+| (c) | τ_int(W) of the Sokal sum (lines) and the blocking estimate (symbols): converged where they flatten |
+| (d) | acceptance of every update per time block |
+| (e) | acceptance of add/rm of internal lines against n_int (deciles) |
+| (f) | the internal line lengths in the n_int_max and n_int_min snapshots |
+
+`--selftest` checks τ_int on AR(1) chains (exact τ_int = (1 + φ)/(1 − φ)), the plateau of the global ρ(t) for chains
+offset from each other, τ_RW on a birth–death chain, and the reading of a truncated npy file.
