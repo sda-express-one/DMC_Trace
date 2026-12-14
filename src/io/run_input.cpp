@@ -183,6 +183,13 @@ namespace input {
                 "measurements: eff_mass_lk at p != 0 requires tau_fixed (variable length: valid at p = 0 only)");
         require(!active("lk_params") || p_zero,
                 "measurements: lk_params requires p = 0 (the LK parameters of the triplet at Gamma)");
+        {
+            // lk_params_full sums over every sector: pointless without external lines, biased if they are not sampled
+            const auto w {in.update_weights.find("add_ext_ph")};
+            const bool ext_sampled {d.max_external_lines > 0 && w != in.update_weights.end() && w->second > 0.};
+            require(!active("lk_params_full") || (p_zero && ext_sampled),
+                    "measurements: lk_params_full requires p = 0, max_external_lines > 0 and add_ext_ph/rm_ext_ph with weight > 0");
+        }
         require(!(active("green_func") || active("green_trace") || active("green_laguerre")) || !d.tau_fixed,
                 "measurements: green_func, green_trace and green_laguerre require variable length (no tau sampling at fixed tau_D)");
 

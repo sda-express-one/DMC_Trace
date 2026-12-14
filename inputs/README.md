@@ -143,7 +143,7 @@ in a row, or at `max_steps`. In the second case production runs anyway, and `<pr
 
 The outputs are:
 - `<prefix>_<estimator>.dat` for every active estimator, from all chains combined;
-- `<prefix>_<estimator>_chains.dat` for gs_energy, gs_energy_channels, eff_mass, eff_mass_uniaxial and avg_sign: each chain's (rank's) own value
+- `<prefix>_<estimator>_chains.dat` for gs_energy, gs_energy_channels, eff_mass, eff_mass_uniaxial, eff_mass_lk, lk_params, lk_params_full and avg_sign: each chain's (rank's) own value
   and jackknife error, with the mean over the chains and the χ²/dof of the chains around their weighted mean. A
   χ²/dof ≫ 1 flags a chain that disagrees with the others, e.g. a stuck or unthermalized one;
 - `<prefix>_thermalization.dat`, the R̂ history: one row per checkpoint and monitored scalar, with columns
@@ -242,6 +242,9 @@ All defaults are 1. A larger weight on one side of a pair pays only where its pr
 | `qp_weights` | on | — (meaningful with external lines) |
 | `eff_mass` | off | A = B and C = 0; fixed τ if p ≠ 0 |
 | `eff_mass_uniaxial` | off | C = 0; fixed τ if p ≠ 0 |
+| `eff_mass_lk` | off | fixed τ if p ≠ 0 (velocity and inverse-mass tensor for any A, B, C from the trace; A_P + 2B_P at p = 0) |
+| `lk_params` | off | p = 0 (A_P, B_P, C_P of the polaron triplet, matrix-resolved, vacuum sector; at fixed τ biased by c/τ: take the slope of two lengths) |
+| `lk_params_full` | off | p = 0, `max_external_lines` > 0 and `add_ext_ph`/`rm_ext_ph` weights > 0. The same estimator summed over all sectors, as a test of why `lk_params` is vacuum-only (`latex_notes/eff_mass_lk_estimator.tex`, Sec. 7): A + 2B should equal `lk_params`', while A − B and C should carry the factors λ_E/λ_A and λ_T/λ_A. `_lk_params_full.dat` has the layout of `_lk_params.dat`; its sign line is the all-sector ⟨s⟩ |
 | `green_func` | off | variable length |
 | `green_trace` | off | variable length |
 | `green_laguerre` | off | variable length (Laguerre coefficients g_l of tr G(p, τ) e^{μτ} and the rebuilt tr G in `_green_laguerre.dat`; the jackknife covariance of the g_l, a dense (l_max+1)² matrix, in `_green_laguerre_cov.dat`. The coefficients are strongly correlated: use the covariance for χ², fits and G rebuilt at a smaller truncation. It is a sample estimate (for χ² over q coefficients multiply C_q⁻¹ by (N_b − q − 2)/(N_b − 1)) and of numerical rank below l_max + 1 for large l_max, given in its header: invert a leading block or use a truncated SVD) |

@@ -210,6 +210,18 @@ int main(){
             in.diagram.p = {0.1, 0., 0.}; in.diagram.tau_fixed = true; in.diagram.tau_D_start = in.diagram.tau_max; in.diagram.mu = 0.;
             for (const auto n : length_changing_updates) { in.update_weights[std::string {n}] = 0.; }
             in.measurements_active["lk_params"] = true; }), "lk_params at p != 0");
+        expect(!rejected([](run_input & in){ in.measurements_active["lk_params_full"] = true; }),
+               "lk_params_full at p = 0 with external lines sampled (must pass)");
+        expect(rejected([](run_input & in){
+            in.diagram.p = {0.1, 0., 0.}; in.diagram.tau_fixed = true; in.diagram.tau_D_start = in.diagram.tau_max; in.diagram.mu = 0.;
+            for (const auto n : length_changing_updates) { in.update_weights[std::string {n}] = 0.; }
+            in.measurements_active["lk_params_full"] = true; }), "lk_params_full at p != 0");
+        expect(rejected([](run_input & in){
+            in.diagram.max_external_lines = 0; in.start.n_external_min = 0; in.start.n_external_max = 0; in.measurements.boundary_phonons = 0;
+            in.measurements_active["lk_params_full"] = true; }), "lk_params_full with max_external_lines = 0");
+        expect(rejected([](run_input & in){
+            in.update_weights["add_ext_ph"] = 0.; in.update_weights["rm_ext_ph"] = 0.;
+            in.measurements_active["lk_params_full"] = true; }), "lk_params_full without external-line updates");
         expect(rejected([](run_input & in){
             in.diagram.tau_fixed = true; in.diagram.tau_D_start = in.diagram.tau_max; in.diagram.mu = 0.;
             for (const auto n : length_changing_updates) { in.update_weights[std::string {n}] = 0.; }

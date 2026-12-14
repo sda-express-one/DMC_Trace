@@ -7,6 +7,8 @@
 //    check; vacuum samples carry the indicator and the sign, and the orbital trace sum_i n_ab,ii equals 3 x eff_mass_lk's
 //    s w_ab of the same diagram.
 // 3. Bookkeeping: the estimates are the ratios of the test's own sums over the samples in full batches.
+// 4. all_sectors (lk_params_full): vacuum samples identical to the vacuum estimator's; samples with external lines
+//    carry the sign and the same trace identity with eff_mass_lk; bookkeeping as in 3, the sign line over all samples.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -139,11 +141,48 @@ static void samples(test::Checks & check){
           "sum_i n_ab,ii = 3 s w_ab of eff_mass_lk (%.1e)", external, vacuum, worst_trace);
 }
 
-static void bookkeeping(test::Checks & check){
+// all_sectors (lk_params_full) on the same chain: vacuum samples bitwise equal to the vacuum estimator's (order zero
+// included); samples with external lines carry the sign, indicator 0, and sum_i n_ab,ii = 3 s w_ab of eff_mass_lk
+static void samplesAllSectors(test::Checks & check){
+    test::setLK(test::AlAs);
+    const std::array<double, 3> p {0., 0., 0.};
+    Chain c {31ULL, p, 8.};
+    diagram_cfg * cfg {&c.d.cfg};
+    const lk_params_measurement L {cfg, 0., false}, F {cfg, 0., false, 256, nullptr, true};
+    const eff_mass_lk_measurement E {cfg, p, 0., false};
+    double worst_trace {0.};
+    long vacuum {0}, external {0}, bad_vacuum {0}, bad_external {0};
+    for (long step {0}; step < 100000; ++step) {
+        c.step();
+        if (step % 10 != 0) { continue; }
+        Eigen::VectorXd x, z, y;
+        const bool ok_l {L.sample(x)}, ok_f {F.sample(z)};
+        if (ok_l != ok_f) { ++bad_vacuum; continue; }
+        if (!ok_f) { continue; }
+        if (cfg->external_ph_manager->current_length == 0) {
+            ++vacuum;
+            if (x != z) { ++bad_vacuum; }
+            continue;
+        }
+        ++external;
+        E.sample(y);
+        const double s {cfg->diagram_head->right_component.trace() < 0. ? -1. : 1.};
+        if (z(75) != 0. || z(72) != s || z(73) != s * cfg->current_tau_length) { ++bad_external; }
+        for (int ab {0}; ab < 6; ++ab) {
+            const double trace {z(6*ab + 0) + z(6*ab + 1) + z(6*ab + 2)};
+            worst_trace = std::max(worst_trace, std::abs(trace - 3. * y(9 + ab)) / std::max(1., std::abs(trace)));
+        }
+    }
+    check(bad_vacuum == 0 && bad_external == 0 && worst_trace < 1e-12 && vacuum > 0 && external > 0,
+          "all sectors: %ld vacuum samples equal to lk_params' (%ld mismatches), %ld external-line samples with sign and "
+          "indicator 0; sum_i n_ab,ii = 3 s w_ab of eff_mass_lk (%.1e)", vacuum, bad_vacuum, external, worst_trace);
+}
+
+static void bookkeeping(test::Checks & check, bool all_sectors){
     test::setLK(test::AlAs);
     Chain c {4243ULL, {0., 0., 0.}, 8.};
     diagram_cfg * cfg {&c.d.cfg};
-    lk_params_measurement M {cfg, 0., false};
+    lk_params_measurement M {cfg, 0., false, 256, nullptr, all_sectors};
     std::vector<Eigen::VectorXd> xs;
     for (long step {0}; step < 300000; ++step) {
         c.step();
@@ -154,19 +193,24 @@ static void bookkeeping(test::Checks & check){
     }
     const std::size_t n_used {M.acc.batches().size() * M.acc.batch_count()};
     Eigen::VectorXd sum {Eigen::VectorXd::Zero(lk_params_measurement::n_sample)};
-    std::uint64_t vac {0};
+    std::uint64_t vac {0}, neg {0};
     for (std::size_t i {0}; i < xs.size(); ++i) {
         if (i < n_used) { sum += xs[i]; }
         if (xs[i](75) > 0.) { ++vac; }
+        if (xs[i](72) < 0.) { ++neg; }
     }
     const Eigen::VectorXd ref {M.ratios(sum / static_cast<double>(n_used))};
     const lk_params_measurement::result r {M.normalised()};
     double dev {std::max({std::abs(r.A - ref(108)), std::abs(r.B - ref(109)), std::abs(r.C - ref(110)),
-                          std::abs(r.vacuum - ref(118))})};
+                          std::abs(r.vacuum - ref(118)), std::abs(r.vacuum_sign - ref(119))})};
+    // the sign line: <s> over all samples (all_sectors) or over the vacuum samples
+    const double d_mean {sum(72) / static_cast<double>(n_used)}, vac_mean {sum(75) / static_cast<double>(n_used)};
+    const double sign_ref {all_sectors ? d_mean : d_mean / vac_mean};
     for (int i {0}; i < 36; ++i) { dev = std::max(dev, std::abs(r.F[static_cast<std::size_t>(i)] - ref(i))); }
-    check(dev < 1e-9 * std::max(1., ref.head(36).cwiseAbs().maxCoeff()) && M.n_measured == xs.size() && M.n_vacuum == vac,
-          "estimates are the ratios of the test's own sums over %zu samples in full batches (vacuum fraction %.3f): %.1e",
-          n_used, r.vacuum, dev);
+    check(dev < 1e-9 * std::max(1., ref.head(36).cwiseAbs().maxCoeff()) && std::abs(ref(119) - sign_ref) < 1e-12
+              && M.n_measured == xs.size() && M.n_vacuum == vac && M.n_negative == neg,
+          "%s: estimates are the ratios of the test's own sums over %zu samples in full batches (vacuum fraction %.3f): %.1e",
+          all_sectors ? "all sectors " : "vacuum only", n_used, r.vacuum, dev);
 }
 
 // eff_mass_lk and lk_params sharing one product_cache, as in main: samples bitwise equal to the uncached estimators at
@@ -207,7 +251,9 @@ int main(){
     orderZero(check, test::AlAs, "AlAs                 ");
     orderZero(check, {test::AlAs[0], test::AlAs[1], test::AlAs[0] - test::AlAs[1]}, "C = A - B (spherical)");
     samples(check);
-    bookkeeping(check);
+    samplesAllSectors(check);
+    bookkeeping(check, false);
+    bookkeeping(check, true);
     sharedCache(check);
     return check.exit_code();
 }

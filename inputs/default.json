@@ -119,6 +119,9 @@
         "lk_params": {
             "is_active": false
         },
+        "lk_params_full": {
+            "is_active": false
+        },
         "qp_weights": {
             "is_active": true
         },

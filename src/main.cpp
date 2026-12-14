@@ -8,9 +8,10 @@
 //     <prefix>_gs_energy_channels.dat  one energy per symmetry channel of p (vacuum sector; gs_energy_channels write())
 //     <prefix>_eff_mass_lk.dat     velocity and inverse-mass tensor, any A, B, C (trace; A_P + 2B_P at p = 0)
 //     <prefix>_lk_params.dat       A_P, B_P, C_P of the polaron triplet at p = 0 (vacuum sector, matrix-resolved)
+//     <prefix>_lk_params_full.dat  the same over all sectors (A + 2B exact; A - B and C with Ham-type factors)
 //     <prefix>_electron_momentum.dat, _electron_momentum_3d.dat  n(k) per phonon sector and in 3D (electron_momentum write());
 //                                      the bin scale k_s comes from rms_k of the thermalization (or measurements.momentum_scale)
-//     <prefix>_<estimator>_chains.dat  gs_energy, gs_energy_channels, eff_mass, eff_mass_uniaxial, eff_mass_lk, lk_params, avg_sign, statistics: every chain's own value
+//     <prefix>_<estimator>_chains.dat  gs_energy, gs_energy_channels, eff_mass, eff_mass_uniaxial, eff_mass_lk, lk_params(_full), avg_sign, statistics: every chain's own value
 //                                      and error
 //     <prefix>_thermalization.dat  the R-hat checkpoints, per scalar (appended live)
 //     <prefix>_rhat.dat            the same, one numeric row per checkpoint for plotting
@@ -346,7 +347,7 @@ namespace {
             }
         }
         if (root && em_active && !restart) { std::printf("diagramc: electron_momentum k_s = %.6g\n", k_scale); }
-        // eff_mass_lk and lk_params share one derivative walk per configuration
+        // eff_mass_lk, lk_params and lk_params_full share one derivative walk per configuration
         const auto lk_cache {std::make_shared<lk_derivatives::product_cache>()};
         simplemc::measurement_set ms {
             simplemc::measurement {gs_energy_measurement {&cfg, d.p, d.tau_min, d.tau_fixed, nb, in.measurements.sign_free}, "gs_energy"},
@@ -356,6 +357,7 @@ namespace {
             simplemc::measurement {eff_mass_uniaxial_measurement {&cfg, d.p, d.tau_min, d.tau_fixed, nb}, "eff_mass_uniaxial"},
             simplemc::measurement {eff_mass_lk_measurement {&cfg, d.p, d.tau_min, d.tau_fixed, nb, lk_cache}, "eff_mass_lk"},
             simplemc::measurement {lk_params_measurement {&cfg, d.tau_min, d.tau_fixed, nb, lk_cache}, "lk_params"},
+            simplemc::measurement {lk_params_measurement {&cfg, d.tau_min, d.tau_fixed, nb, lk_cache, true}, "lk_params_full"},
             simplemc::measurement {green_func_measurement {&cfg, d.p, in.measurements.green_n_bins, in.measurements.boundary_phonons, nb},
                                    "green_func"},
             simplemc::measurement {green_trace_measurement {&cfg, d.p, in.measurements.green_n_bins, in.measurements.boundary_phonons,
@@ -441,8 +443,8 @@ namespace {
             if (in.measurements_active.at("eff_mass_lk")) {
                 writeChains(comm, *ms.get<eff_mass_lk_measurement>("eff_mass_lk"), "eff_mass_lk", in);
             }
-            if (in.measurements_active.at("lk_params")) {
-                writeChains(comm, *ms.get<lk_params_measurement>("lk_params"), "lk_params", in);
+            for (const char * name : {"lk_params", "lk_params_full"}) {
+                if (in.measurements_active.at(name)) { writeChains(comm, *ms.get<lk_params_measurement>(name), name, in); }
             }
             if (in.measurements_active.at("avg_sign")) {
                 writeChains(comm, *ms.get<avg_sign_measurement>("avg_sign"), "avg_sign", in);
@@ -545,10 +547,11 @@ namespace {
                                 r.inv_mass_iso, r.inv_mass_iso_error, r.ApB2, r.ApB2_error);
                 }
             }
-            if (in.measurements_active.at("lk_params")) {
-                if (const auto * e {ms.get<lk_params_measurement>("lk_params")}; e != nullptr && e->acc.batches().size() >= 2) {
+            for (const char * name : {"lk_params", "lk_params_full"}) {
+                if (!in.measurements_active.at(name)) { continue; }
+                if (const auto * e {ms.get<lk_params_measurement>(name)}; e != nullptr && e->acc.batches().size() >= 2) {
                     const auto r {e->normalised()};
-                    std::printf("lk_params: A_P = %.8g +- %.3g   B_P = %.8g +- %.3g   C_P = %.8g +- %.3g%s\n",
+                    std::printf("%s: A_P = %.8g +- %.3g   B_P = %.8g +- %.3g   C_P = %.8g +- %.3g%s\n", name,
                                 r.A, r.A_error, r.B, r.B_error, r.C, r.C_error,
                                 r.regression ? "" : "   (fixed tau_D: biased by c/tau)");
                 }

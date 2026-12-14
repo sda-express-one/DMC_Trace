@@ -12,6 +12,7 @@
 //      counters add up, the restored chain stays clean, and the energies agree within their errors.
 #include <cmath>
 #include <cstdio>
+#include <exception>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -142,16 +143,17 @@ static void estimator_round_trip(test::Checks & check){
     const auto mk_eu {[&]{ return eff_mass_uniaxial_measurement {c, p, 0., true, 16}; }};
     const auto mk_el {[&]{ return eff_mass_lk_measurement {c, p, 0., true, 16}; }};
     const auto mk_lp {[&]{ return lk_params_measurement {c, 0., true, 16}; }};
+    const auto mk_lf {[&]{ return lk_params_measurement {c, 0., true, 16, nullptr, true}; }};
     const auto mk_gf {[&]{ return green_func_measurement {c, p, 20, -1, 16}; }};
     const auto mk_gt {[&]{ return green_trace_measurement {c, p, 20, -1, true, 16}; }};
     const auto mk_gl {[&]{ return green_laguerre_measurement {c, p, 12, 0., 20, -1, 16}; }};
     const auto mk_as {[&]{ return avg_sign_measurement {c, 0., true, 16}; }};
     const auto mk_st {[&]{ return statistics_measurement {c, 0., true, 16}; }};
     auto gs {mk_gs()}; auto qp {mk_qp()}; auto em {mk_em()}; auto eu {mk_eu()}; auto gf {mk_gf()}; auto gt {mk_gt()}; auto gl {mk_gl()};
-    auto as {mk_as()}; auto st {mk_st()}; auto gc {mk_gc()}; auto el {mk_el()}; auto lp {mk_lp()};
+    auto as {mk_as()}; auto st {mk_st()}; auto gc {mk_gc()}; auto el {mk_el()}; auto lp {mk_lp()}; auto lf {mk_lf()};
     for (int i {0}; i < 100003; ++i) {        // not a multiple of the batch size: partial batches are saved too
         k.step(d.rng);
-        if (i % 5 == 0) { gs.measure(); qp.measure(); em.measure(); eu.measure(); gf.measure(); gt.measure(); gl.measure(); as.measure(); st.measure(); gc.measure(); el.measure(); lp.measure(); }
+        if (i % 5 == 0) { gs.measure(); qp.measure(); em.measure(); eu.measure(); gf.measure(); gt.measure(); gl.measure(); as.measure(); st.measure(); gc.measure(); el.measure(); lp.measure(); lf.measure(); }
     }
     int ok {0};
     ok += round_trip("gs_energy", gs, mk_gs, [](const auto & a, const auto & b){
@@ -190,9 +192,27 @@ static void estimator_round_trip(test::Checks & check){
     ok += round_trip("lk_params", lp, mk_lp, [](const auto & a, const auto & b){
         return a.n_measured == b.n_measured && a.n_vacuum == b.n_vacuum && a.normalised().F == b.normalised().F
             && a.normalised().A_error == b.normalised().A_error; });
-    check(ok == 12, "estimator round trip through MessagePack: %d/12 estimators with identical results and counters "
-                    "(gs_energy, gs_energy_channels, qp_weights, eff_mass, eff_mass_uniaxial, eff_mass_lk, lk_params, green_func, green_trace, green_laguerre, "
-                    "avg_sign, statistics)", ok);
+    ok += round_trip("lk_params_full", lf, mk_lf, [](const auto & a, const auto & b){
+        return a.n_measured == b.n_measured && a.n_vacuum == b.n_vacuum && a.n_negative == b.n_negative
+            && a.normalised().F == b.normalised().F && a.normalised().A_error == b.normalised().A_error; });
+    check(ok == 13, "estimator round trip through MessagePack: %d/13 estimators with identical results and counters "
+                    "(gs_energy, gs_energy_channels, qp_weights, eff_mass, eff_mass_uniaxial, eff_mass_lk, lk_params, lk_params_full, green_func, "
+                    "green_trace, green_laguerre, avg_sign, statistics)", ok);
+
+    // lk_params checkpoints carry their sector mode: loading one into the other mode must refuse
+    int refused {0};
+    for (const bool from_all : {false, true}) {
+        const fs::path file {tmp_dir / "dmc_test_ckpt_lk_params_mode.msgpack"};
+        const lk_params_measurement & src {from_all ? lf : lp};
+        simplemc::save_json_file(file, [&](simplemc::json_serializer & s){ s.save_at("m", src); }, checkpoint::io);
+        lk_params_measurement other {from_all ? mk_lp() : mk_lf()};
+        try {
+            simplemc::load_json_file(file, [&](const simplemc::json_serializer & s){ s.load_at("m", other); }, checkpoint::io);
+        }
+        catch (const std::exception &) { ++refused; }
+        fs::remove(file);
+    }
+    check(refused == 2, "lk_params / lk_params_full: a checkpoint of the other sector mode is refused (%d/2)", refused);
 }
 
 // one fixed-length chain (alpha = 0.5 at A = B = 1) with gs_energy, run by simplemc::run

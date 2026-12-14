@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 #include <Eigen/Core>
@@ -41,6 +42,15 @@
 //     (every sampled tau_D >= tau_min must be asymptotic), in one run.
 // Valid at p = 0 only (input::validate). Statistics, several ranks, checkpoints as in eff_mass_measurement.
 // Output: <prefix>_lk_params.dat (write()) and, through summary(), <prefix>_lk_params_chains.dat.
+//
+// all_sectors = true (registered as lk_params_full): the same sample in every sector, external lines included, d = s
+// for every sample (the normalisation is tr T / 3 over all sectors) and [75] still the vacuum indicator. There the
+// orbital indices label the boundary electron, and the note (Sec. 7) argues that the result is
+//     A + 2B exact (the trace part: no offset, exponential corrections only),
+//     (A - B)_full = (lambda_E / lambda_A) (A_P - B_P),   C_full = (lambda_T / lambda_A) C_P,
+// the Ham-type reduction factors of the boundary electron's orbital operator in the triplet: the test of the argument
+// is the comparison with the vacuum estimator in the same run. Needs unrestricted external lines (input::validate).
+// Output: <prefix>_lk_params_full.dat and <prefix>_lk_params_full_chains.dat, same layout as the vacuum files.
 struct lk_params_measurement {
     using acc_type = simplemc::batch_acc_dynamic<double>;
 
@@ -48,12 +58,13 @@ struct lk_params_measurement {
     const double tau_min {0.};          // -1 (unused) when tau_fixed
     const bool tau_fixed {false};
     const double tau_length {-1.};
+    const bool all_sectors {false};     // false: vacuum sector only (lk_params); true: every sector (lk_params_full)
 
     std::shared_ptr<lk_derivatives::product_cache> cache;    // shared derivative walk, or nullptr
     acc_type acc;
     std::uint64_t n_measured {0};       // configurations accumulated
     std::uint64_t n_vacuum {0};         // ... of which in the vacuum sector
-    std::uint64_t n_negative {0};       // ... vacuum samples with sign -1
+    std::uint64_t n_negative {0};       // ... samples with sign -1 (vacuum samples only, unless all_sectors)
 
     static constexpr int n_sample {76};
 
@@ -66,13 +77,13 @@ struct lk_params_measurement {
         double FA {0.}, FA_error {0.}, FB {0.}, FB_error {0.}, FC {0.}, FC_error {0.};       // reduced F
         double ApB2 {0.}, ApB2_error {0.};
         double vacuum {0.}, vacuum_error {0.};          // fraction of samples in the vacuum sector
-        double vacuum_sign {0.}, vacuum_sign_error {0.};
+        double vacuum_sign {0.}, vacuum_sign_error {0.}; // <s> in the vacuum sector, or over all sectors (all_sectors)
         bool regression {false};
     };
 
     // cache: shared with eff_mass_lk so that the derivative walk runs once per configuration (nullptr: own walk)
     lk_params_measurement(diagram_cfg * cfg, double tau_min, bool tau_fixed = false, std::size_t n_batches = 256,
-                          std::shared_ptr<lk_derivatives::product_cache> cache = nullptr);
+                          std::shared_ptr<lk_derivatives::product_cache> cache = nullptr, bool all_sectors = false);
 
     // the per-sample vector; false if the trace is zero or not finite
     bool sample(Eigen::VectorXd & out) const;
@@ -100,9 +111,15 @@ struct lk_params_measurement {
         s.save_at("n_measured", m.n_measured);
         s.save_at("n_vacuum", m.n_vacuum);
         s.save_at("n_negative", m.n_negative);
+        if (m.all_sectors) { s.save_at("all_sectors", true); }   // absent in vacuum-sector checkpoints (format unchanged)
     }
     template <simplemc::serializer S>
     friend void simplemc_load(const S & s, lk_params_measurement & m){
+        bool saved_all {false};
+        s.try_load_at("all_sectors", saved_all);
+        if (saved_all != m.all_sectors) {
+            throw std::runtime_error("lk_params: the checkpoint was written in the other sector mode (vacuum vs all sectors)");
+        }
         s.load_at("acc", m.acc);
         s.load_at("n_measured", m.n_measured);
         s.load_at("n_vacuum", m.n_vacuum);

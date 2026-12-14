@@ -37,11 +37,12 @@ int lk_params_measurement::kind(int ab, int ij){
 }
 
 lk_params_measurement::lk_params_measurement(diagram_cfg * cfg, double tau_min, bool tau_fixed, std::size_t n_batches,
-                                             std::shared_ptr<lk_derivatives::product_cache> cache)
+                                             std::shared_ptr<lk_derivatives::product_cache> cache, bool all_sectors)
     : cfg(cfg),
       tau_min(tau_fixed ? -1. : tau_min),
       tau_fixed(tau_fixed),
       tau_length(tau_fixed ? cfg->current_tau_length : -1.),
+      all_sectors(all_sectors),
       cache(std::move(cache)),
       acc(n_sample, n_batches)
 {
@@ -50,7 +51,8 @@ lk_params_measurement::lk_params_measurement(diagram_cfg * cfg, double tau_min, 
 
 bool lk_params_measurement::sample(Eigen::VectorXd & out) const {
     out = Eigen::VectorXd::Zero(n_sample);
-    if (cfg->external_ph_manager->current_length != 0) {
+    const bool vacuum {cfg->external_ph_manager->current_length == 0};
+    if (!vacuum && !all_sectors) {
         // not in the vacuum sector: zeros, but the trace must still be a valid sample
         const double trace {cfg->diagram_head->right_component.trace()};
         return std::isfinite(trace) && trace != 0.;
@@ -75,7 +77,7 @@ bool lk_params_measurement::sample(Eigen::VectorXd & out) const {
     out(i_d) = s;
     out(73) = s * tau;
     out(74) = s * tau * tau;
-    out(i_vac) = 1.;
+    out(i_vac) = vacuum ? 1. : 0.;
     return true;
 }
 
@@ -88,10 +90,8 @@ void lk_params_measurement::measure(){
     if (!sample(x)) { return; }
     acc.accumulate(x);
     ++n_measured;
-    if (x(i_vac) > 0.) {
-        ++n_vacuum;
-        if (x(i_d) < 0.) { ++n_negative; }
-    }
+    if (x(i_vac) > 0.) { ++n_vacuum; }
+    if (x(i_d) < 0.) { ++n_negative; }      // zero outside the vacuum sector unless all_sectors
 }
 
 Eigen::VectorXd lk_params_measurement::ratios(const Eigen::VectorXd & x) const {
@@ -119,7 +119,7 @@ Eigen::VectorXd lk_params_measurement::ratios(const Eigen::VectorXd & x) const {
     out(116) = reduce(out, 0, 2);               // F_C = -C_P tau + c_C
     out(117) = out(108) + 2. * out(109);
     out(118) = x(i_vac);
-    out(119) = d / x(i_vac);
+    out(119) = all_sectors ? d : d / x(i_vac);  // <s> over all samples, or in the vacuum sector
     return out;
 }
 
@@ -149,16 +149,22 @@ void lk_params_measurement::write(const std::string & path) const {
     if (f == nullptr) { throw std::runtime_error("lk_params_measurement::write: cannot open " + path); }
 
     const char * names[6] {"xx", "yy", "zz", "xy", "xz", "yz"};
-    std::fprintf(f, "# renormalised LK parameters of the polaron triplet at p = 0 (vacuum sector, matrix-resolved)\n");
+    if (all_sectors) {
+        std::fprintf(f, "# LK parameters at p = 0, ALL sectors (matrix-resolved, boundary-electron orbital basis): A + 2B as the trace rule,\n"
+                        "# A - B and C multiplied by the Ham-type factors lambda_E/lambda_A, lambda_T/lambda_A (eff_mass_lk_estimator.tex, Sec. 7)\n");
+    }
+    else {
+        std::fprintf(f, "# renormalised LK parameters of the polaron triplet at p = 0 (vacuum sector, matrix-resolved)\n");
+    }
     if (tau_fixed) { std::fprintf(f, "# tau_fixed = %.10f   (K = -F/tau, biased by c/tau: use two lengths, see below)\n", tau_length); }
     else { std::fprintf(f, "# tau_min = %.10f   (varying tau_D: K and c from the regression of F over the sampled lengths)\n", tau_min); }
     std::fprintf(f, "# bare A = %.10f   B = %.10f   C = %.10f\n", weight::LKMatrix::A_LK, weight::LKMatrix::B_LK, weight::LKMatrix::C_LK);
-    std::fprintf(f, "# n_samples = %llu   n_measured = %llu   n_vacuum = %llu   n_negative (vacuum) = %llu   batches = %zu x %llu samples\n",
+    std::fprintf(f, "# n_samples = %llu   n_measured = %llu   n_vacuum = %llu   n_negative (%s) = %llu   batches = %zu x %llu samples\n",
                  static_cast<unsigned long long>(acc.count()), static_cast<unsigned long long>(n_measured),
-                 static_cast<unsigned long long>(n_vacuum), static_cast<unsigned long long>(n_negative),
+                 static_cast<unsigned long long>(n_vacuum), all_sectors ? "all" : "vacuum", static_cast<unsigned long long>(n_negative),
                  acc.batches().size(), static_cast<unsigned long long>(acc.batch_count()));
-    std::fprintf(f, "# vacuum fraction = %.10e +- %.3e   vacuum <s> = %.10e +- %.3e\n",
-                 r.vacuum, r.vacuum_error, r.vacuum_sign, r.vacuum_sign_error);
+    std::fprintf(f, "# vacuum fraction = %.10e +- %.3e   %s <s> = %.10e +- %.3e\n",
+                 r.vacuum, r.vacuum_error, all_sectors ? "all-sector" : "vacuum", r.vacuum_sign, r.vacuum_sign_error);
 
     // the components that vanish by cubic symmetry: the largest deviation in units of its error
     double worst {0.};
