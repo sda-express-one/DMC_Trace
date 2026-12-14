@@ -289,6 +289,7 @@ static void plane_starts(test::Checks & check){
     std::map<std::string, double> weights;
     for (const auto n : update_names) { weights[std::string {n}] = 1.; }
     for (const auto n : length_changing_updates) { weights[std::string {n}] = 0.; }
+    for (const auto n : opt_in_updates) { weights[std::string {n}] = 0.; }          // scl_momenta: p = 0 only, tested on its own
     long built {0}, with_ext {0}, clean {0}, ends_equal {0}, flips {0}, later_dirty {0}, later_checks {0}, later_line_free {0};
     for (unsigned long long seed {1}; seed <= 200; ++seed) {
         test::Diagram d {seed, p, 120, 16, {PhononMode{0.5, 2.0}, PhononMode{0.8, 3.0}}, 20.};

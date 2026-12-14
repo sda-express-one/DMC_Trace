@@ -9,7 +9,10 @@
 //      identical normalised() results and counters;
 //   3. continuation: a chain run for N steps, checkpointed (checkpoint::save), restored into new objects
 //      (readHeader + restoreDiagram + checkpoint::load) and run for M more, against an uninterrupted N + M run:
-//      counters add up, the restored chain stays clean, and the energies agree within their errors.
+//      counters add up, the restored chain stays clean, and the energies agree within their errors;
+//   4. an update added after the checkpoint was written (scl_momenta): a checkpoint whose "updates" lacks its entry
+//      still loads, the new update starting from zero counters and the others restored; with the entry, its counters
+//      round-trip.
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -46,6 +49,7 @@ static std::map<std::string, double> fixed_weights(){
     std::map<std::string, double> w;
     for (const auto n : update_names) { w[std::string {n}] = 1.; }
     for (const auto n : length_changing_updates) { w[std::string {n}] = 0.; }
+    for (const auto n : opt_in_updates) { w[std::string {n}] = 0.; }          // scl_momenta: p = 0 only, tested on its own
     return w;
 }
 
@@ -202,9 +206,9 @@ struct Run {
     simplemc::measurement_set<gs_energy_measurement> ms;
     simplemc::simulation_stats stats;
 
-    explicit Run(unsigned long long seed)
+    explicit Run(unsigned long long seed, std::map<std::string, double> weights = fixed_weights())
         : d(seed, {0., 0., 0.}, 200, 16, 12., -1., 1., 1.),
-          us(makeUpdateSet(&d.cfg, &d.rng, fixed_weights())),
+          us(makeUpdateSet(&d.cfg, &d.rng, weights)),
           ms(simplemc::measurement {gs_energy_measurement {&d.cfg, {0., 0., 0.}, 0., true, 64}, "gs_energy"}) {}
 
     void steps(std::uint64_t n){
@@ -265,10 +269,58 @@ static void continuation(test::Checks & check){
           es.energy, es.energy_error, ef.energy, ef.energy_error, z);
 }
 
+// a run with scl_momenta on (p = 0 here); its checkpoint stripped of the scl_momenta entry, as a file from before the
+// update existed, must still load
+static void added_update(test::Checks & check){
+    test::setLK({1., 1., 0.});
+    std::map<std::string, double> w {fixed_weights()};
+    w["scl_momenta"] = 0.05;
+    const auto start {[](Run & r){
+        diagram_builder::reset(r.d.cfg, 12.);
+        diagram_builder::assignMomenta(r.d.cfg, {0., 0., 0.});
+        diagram_builder::finalize(r.d.cfg);
+    }};
+    Run first {31ULL, w};
+    start(first);
+    first.steps(200'000);
+    const fs::path file {tmp_dir / "dmc_test_ckpt_added_update.msgpack"};
+    checkpoint::Meta meta;
+    meta.n_ranks = 1;
+    checkpoint::save(file, first.d.rng, first.us, first.ms, first.stats, first.d.cfg, meta);
+    const auto props {[](const dmc_update_set & us, const std::string & name){
+        for (const auto & s : us.stats()) { if (s.name == name) { return s.nprops; } }
+        return std::uint64_t {0};
+    }};
+
+    // with the entry: its counters come back
+    Run same {32ULL, w};
+    checkpoint::load(file, same.d.rng, same.us, same.ms, same.stats);
+    const bool kept {props(same.us, "scl_momenta") == props(first.us, "scl_momenta") && props(first.us, "scl_momenta") > 0};
+
+    // without it: loads, the new update at zero, the others restored
+    nlohmann::json doc;
+    simplemc::read_json_file(doc, file, checkpoint::io);
+    const bool had {doc["updates"].contains("scl_momenta")};
+    doc["updates"].erase("scl_momenta");
+    simplemc::write_json_file(doc, file, checkpoint::io);
+    Run older {33ULL, w};
+    bool loaded {true};
+    try { checkpoint::load(file, older.d.rng, older.us, older.ms, older.stats); }
+    catch (const std::exception & e) { loaded = false; std::printf("    load failed: %s\n", e.what()); }
+    fs::remove(file);
+    const bool zero {props(older.us, "scl_momenta") == 0};
+    const bool others {props(older.us, "add_int_ph") == props(first.us, "add_int_ph") && props(older.us, "mv_tau") == props(first.us, "mv_tau")};
+    check(kept && had && loaded && zero && others,
+          "added update: scl_momenta counters round-trip (%llu proposals); a checkpoint without its entry loads (%d), "
+          "scl_momenta from 0, the others restored (%d)",
+          static_cast<unsigned long long>(props(same.us, "scl_momenta")), loaded ? 1 : 0, others ? 1 : 0);
+}
+
 int main(){
     test::Checks check {"checkpoint/restart (diagram state, estimator and update hooks, continuation)"};
     diagram_round_trip(check);
     estimator_round_trip(check);
     continuation(check);
+    added_update(check);
     return check.exit_code();
 }

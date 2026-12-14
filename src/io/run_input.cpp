@@ -11,7 +11,9 @@
 #include "utils/numerical.hpp"
 
 run_input::run_input(){
-    for (const std::string_view name : update_names) { update_weights[std::string {name}] = 1.; }
+    for (const std::string_view name : update_names) {
+        update_weights[std::string {name}] = std::find(opt_in_updates.begin(), opt_in_updates.end(), name) == opt_in_updates.end() ? 1. : 0.;
+    }
     for (const std::string_view name : measurement_names) {
         measurements_active[std::string {name}] = name == "gs_energy" || name == "qp_weights" || name == "statistics";
     }
@@ -198,6 +200,11 @@ namespace input {
             }
         }
         require(any, "updates: at least one weight > 0");
+        {
+            const auto it {in.update_weights.find("scl_momenta")};
+            require(it == in.update_weights.end() || it->second == 0. || p_zero,
+                    "updates: scl_momenta requires p = 0 (the dilation keeps the directions k^ only at p = 0)");
+        }
         require(d.tau_fixed || any_length, "updates: variable length needs chg_tau, str_diagram or scl_diagram with weight > 0");
         for (const auto & [a, b] : update_inverse_pairs) {
             const auto wa {in.update_weights.find(std::string {a})}, wb {in.update_weights.find(std::string {b})};

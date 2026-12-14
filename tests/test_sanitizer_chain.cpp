@@ -1,4 +1,4 @@
-// A Metropolis chain with all eleven updates (two phonon modes, so chg_ph_energy has something to change), sanitized after EVERY accepted move.
+// A Metropolis chain with all the updates (scl_momenta only at p = 0) (two phonon modes, so chg_ph_energy has something to change), sanitized after EVERY accepted move.
 //
 // numerical::sanitizeDiagram checks the structure (links, tau ordering, tau_next == next->tau, tail at
 // current_tau_length), the lines and their manager registration, momentum conservation at every
@@ -15,7 +15,9 @@
 // invariant (both ends bitwise equal, and exactly p without external lines: diagram_cfg::p_ext) must hold after every
 // move. Then one shorter chain each on a diagonal plane (0.1, 0.1, -0.05), on (110) and on (111), where the wedge
 // sort has a tie and (111) a degenerate pair (weight::LKMatrix::canonicalDirection). In all of them the cached trace
-// must also match the gauge-free Tr[prod U A U^T] (SanitizeReport::reference_trace_dev).
+// must also match the gauge-free Tr[prod U A U^T] (SanitizeReport::reference_trace_dev). Finally two chains at p = 0,
+// the only place scl_momenta is allowed, with it added: the dilation keeps bases and masses, which must still be what
+// the scaled k implies.
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -33,24 +35,27 @@
 #include "updates/chg_ph_energy.hpp"
 #include "updates/str_diagram.hpp"
 #include "updates/scl_diagram.hpp"
+#include "updates/scl_momenta.hpp"
 
 int main(){
     test::Checks check {"sanitizer after every accepted move, all updates"};
     test::setLK(test::AlAs);
 
-    const char * name[11] {"add_int", "rm_int", "add_ext", "rm_ext", "swp", "mv_tau", "chg_tau", "chg_w", "chg_ph_e", "str_diag", "scl_diag"};
-    const long min_accepted[11] {500, 500, 300, 300, 30, 1000, 10000, 1000, 1000, 1000, 1000};
-    long accepted[11] {}, nonfinite[11] {}, dirty[11] {};
+    const char * name[12] {"add_int", "rm_int", "add_ext", "rm_ext", "swp", "mv_tau", "chg_tau", "chg_w", "chg_ph_e", "str_diag", "scl_diag",
+                           "scl_mom"};
+    const long min_accepted[12] {500, 500, 300, 300, 30, 1000, 10000, 1000, 1000, 1000, 1000, 1000};
+    long accepted[12] {}, nonfinite[12] {}, dirty[12] {};
     long sanitized {0}, with_external {0}, max_internal {0}, max_external {0}, on_plane_line_free {0};
     long on_lines {0};
     double worst_overlap {0.}, worst_trace {0.}, worst_reference {0.};
 
     struct Run { std::array<double, 3> p; unsigned long long seed; long steps; };
-    const Run runs[7] {{{0.11, -0.07, 0.05}, 12345ULL, 300000}, {{0.11, -0.07, 0.05}, 777ULL, 300000},
+    const Run runs[9] {{{0.11, -0.07, 0.05}, 12345ULL, 300000}, {{0.11, -0.07, 0.05}, 777ULL, 300000},
                        {{0.1, 0., -0.05}, 12345ULL, 300000}, {{0.1, 0., -0.05}, 777ULL, 300000},
                        {{0.1, 0.1, -0.05}, 4242ULL, 100000}, {{0.08, 0.08, 0.}, 4243ULL, 100000},
-                       {{0.06, 0.06, 0.06}, 4244ULL, 100000}};
-    for (int run {0}; run < 7; ++run) {
+                       {{0.06, 0.06, 0.06}, 4244ULL, 100000},
+                       {{0., 0., 0.}, 12345ULL, 300000}, {{0., 0., 0.}, 777ULL, 300000}};
+    for (int run {0}; run < 9; ++run) {
         const unsigned long long seed {runs[run].seed};
         const std::array<double, 3> & p_ext {runs[run].p};
         test::Diagram d {seed, p_ext, 24, 8, {PhononMode{0.5, 2.0}, PhononMode{0.8, 3.0}}};
@@ -60,20 +65,22 @@ int main(){
         swp_ph_update swp {cfg, &d.rng};       mv_tau_update mv {cfg, &d.rng};     chg_tau_update ch {cfg, &d.rng};
         chg_ph_momentum chw {cfg, &d.rng};     chg_ph_energy che {cfg, &d.rng};
         str_diagram_update strd {cfg, &d.rng};     scl_diagram_update scld {cfg, &d.rng};
+        scl_momenta_update sclm {cfg, &d.rng};
+        const bool p_zero {p_ext[0] == 0. && p_ext[1] == 0. && p_ext[2] == 0.};
         std::uniform_real_distribution<double> u {0., 1.};
-        std::uniform_int_distribution<int> pick {0, 10};
+        std::uniform_int_distribution<int> pick {0, p_zero ? 11 : 10};
 
         for (long step {0}; step < runs[run].steps; ++step) {
             const int w {pick(d.rng)};
             double r {-1.};
             switch (w) { case 0: r = addi.attempt(); break; case 1: r = rmi.attempt(); break; case 2: r = adde.attempt(); break;
                          case 3: r = rme.attempt(); break; case 4: r = swp.attempt(); break; case 5: r = mv.attempt(); break;
-                         case 6: r = ch.attempt(); break; case 7: r = chw.attempt(); break; case 8: r = che.attempt(); break; case 9: r = strd.attempt(); break; default: r = scld.attempt(); }
+                         case 6: r = ch.attempt(); break; case 7: r = chw.attempt(); break; case 8: r = che.attempt(); break; case 9: r = strd.attempt(); break; case 10: r = scld.attempt(); break; default: r = sclm.attempt(); }
             if (!std::isfinite(r)) { ++nonfinite[w]; }
             if (!(r > 0. && u(d.rng) < r)) { continue; }
             switch (w) { case 0: addi.accept(); break; case 1: rmi.accept(); break; case 2: adde.accept(); break;
                          case 3: rme.accept(); break; case 4: swp.accept(); break; case 5: mv.accept(); break;
-                         case 6: ch.accept(); break; case 7: chw.accept(); break; case 8: che.accept(); break; case 9: strd.accept(); break; default: scld.accept(); }
+                         case 6: ch.accept(); break; case 7: chw.accept(); break; case 8: che.accept(); break; case 9: strd.accept(); break; case 10: scld.accept(); break; default: sclm.accept(); }
             ++accepted[w];
 
             const numerical::SanitizeReport rep {numerical::sanitizeDiagram(cfg)};
@@ -82,7 +89,7 @@ int main(){
             worst_overlap = std::max(worst_overlap, rep.max_overlap_dev);
             worst_trace = std::max(worst_trace, rep.relativeTraceChange());
             worst_reference = std::max(worst_reference, rep.reference_trace_dev);
-            if (run >= 4) { ++on_lines; }
+            if (run >= 4 && run <= 6) { ++on_lines; }
             if (d.external.current_length > 0) { ++with_external; }
             else if (run == 2 || run == 3) { ++on_plane_line_free; }
             max_internal = std::max<long>(max_internal, d.internal.current_length / 2);
@@ -90,7 +97,7 @@ int main(){
         }
     }
 
-    for (int i {0}; i < 11; ++i) {
+    for (int i {0}; i < 12; ++i) {
         check(dirty[i] == 0 && nonfinite[i] == 0 && accepted[i] >= min_accepted[i],
               "%-8s accepted %6ld (need >= %ld)   dirty after it %ld   non-finite ratios %ld",
               name[i], accepted[i], min_accepted[i], dirty[i], nonfinite[i]);

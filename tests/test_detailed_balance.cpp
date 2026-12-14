@@ -24,6 +24,11 @@
 //     multi-line diagrams from a chain with all updates, against the diagram rebuilt from scratch.
 //   swp_ph: the returned ratio on the same kind of diagrams, against the rebuilt weights before and after
 //     the swap, separately for vertices of equal and of opposite types.
+//   scl_momenta (p = 0): one line at fixed times, alone - it keeps the direction of w, so the target over
+//     r = |w| along that ray is T(r w^) dr (1D quadrature, per chain); mixed with chg_ph_momentum it must
+//     reproduce the 3D averages of the chg_ph_momentum case at p = 0. The returned ratio on multi-line p = 0
+//     diagrams against the Metropolis-Hastings expression rebuilt from scratch (Jacobian, couplings, Gamma
+//     proposal densities of both directions), the couplings refreshed; with degenerate bands the ratio is 1.
 //
 // Errors from the spread over independent chains, each started at a random point after a burn-in.
 #include <algorithm>
@@ -46,6 +51,8 @@
 #include "updates/add_external_ph.hpp"
 #include "updates/rm_external_ph.hpp"
 #include "updates/swp_ph.hpp"
+#include "updates/scl_momenta.hpp"
+#include "utils/prop_distribs.hpp"
 
 using M3 = Eigen::Matrix3d;
 
@@ -421,12 +428,13 @@ static void chg_e_case(test::Checks & check, const char * label, Line kind){
 // the r^2 of the measure, and the exact averages are smooth integrals in spherical coordinates
 // (Gauss-Legendre in r and cos(theta), trapezoid in phi). Updates reject r <= 0, so the chain samples
 // T restricted to T > 0, and so does the integral.
-static void chg_w_case(test::Checks & check, const char * label, Line kind){
-    const std::array<double, 3> p {0.30, -0.20, 0.25};
+static void chg_w_case(test::Checks & check, const char * label, Line kind,
+                       std::array<double, 3> p = {0.30, -0.20, 0.25}, bool mix_scl = false){
     const double L {2.0}, t1 {0.6}, t2 {1.4};
     const std::array<double, 3> dur {t1, t2 - t1, L - t2};
     const double pn {std::sqrt(p[0]*p[0] + p[1]*p[1] + p[2]*p[2])};
-    const std::array<double, 3> e {p[0]/pn, p[1]/pn, p[2]/pn};
+    // the projection axis: p^, or z at p = 0 (where <w_z> = 0 by inversion symmetry)
+    const std::array<double, 3> e {pn > 0. ? std::array<double, 3>{p[0]/pn, p[1]/pn, p[2]/pn} : std::array<double, 3>{0., 0., 1.}};
     const int CHAINS {12};
     const long BURN {50000}, STEPS {800000};
 
@@ -476,12 +484,19 @@ static void chg_w_case(test::Checks & check, const char * label, Line kind){
         const double T_cached {d.cfg.diagram_head->right_component.trace() * std::exp(-d.cfg.logWeightScale())};
         worst_start = std::max(worst_start, std::abs(T_cached - T0) / std::abs(T0));
         chg_ph_momentum chw {&d.cfg, &d.rng};
+        scl_momenta_update sclw {&d.cfg, &d.rng};
         std::uniform_real_distribution<double> u {0., 1.};
         const Vertex * a {d.cfg.diagram_head->next};
         double s_r2 {0.}, s_r {0.}, s_proj {0.};
         for (long s {-BURN}; s < STEPS; ++s) {
-            const double r {chw.attempt()};
-            if (r > 0. && u(d.rng) < r) { chw.accept(); if (s >= 0) { ++accepted; } }
+            if (mix_scl && u(d.rng) < 0.5) {
+                const double r {sclw.attempt()};
+                if (r > 0. && u(d.rng) < r) { sclw.accept(); } else { sclw.reject(); }
+            }
+            else {
+                const double r {chw.attempt()};
+                if (r > 0. && u(d.rng) < r) { chw.accept(); if (s >= 0) { ++accepted; } }
+            }
             if (s >= 0) {
                 const std::array<double, 3> & w {a->w};
                 const double r2 {w[0]*w[0] + w[1]*w[1] + w[2]*w[2]};
@@ -493,9 +508,9 @@ static void chg_w_case(test::Checks & check, const char * label, Line kind){
     const MeanErr m2 {spread(r2s)}, m1 {spread(rs)}, mp {spread(projs)};
     const double p2 {(m2.mean - ex_r2)/m2.err}, p1 {(m1.mean - ex_r)/m1.err}, pp {(mp.mean - ex_proj)/mp.err};
     check(worst_start < 1e-12 && std::abs(p2) < 4.5 && std::abs(p1) < 4.5 && std::abs(pp) < 4.5,
-          "chg_ph_momentum, %s: <|w|^2> %.5f vs %.5f (%+.1f sig)  <|w|> %.5f vs %.5f (%+.1f sig)  <w.p^> %.5f vs %.5f (%+.1f sig), "
+          "chg_ph_momentum%s, %s: <|w|^2> %.5f vs %.5f (%+.1f sig)  <|w|> %.5f vs %.5f (%+.1f sig)  <w.p^> %.5f vs %.5f (%+.1f sig), "
           "acceptance %.2f, negative-T weight %.1e",
-          label, m2.mean, ex_r2, p2, m1.mean, ex_r, p1, mp.mean, ex_proj, pp,
+          mix_scl ? " + scl_momenta" : "", label, m2.mean, ex_r2, p2, m1.mean, ex_r, p1, mp.mean, ex_proj, pp,
           static_cast<double>(accepted) / (CHAINS * STEPS), Z_neg / Z);
 }
 
@@ -657,8 +672,157 @@ static void swp_ratio_case(test::Checks & check){
           sign_errors, negative_moves);
 }
 
+// scl_momenta alone on one line at p = 0 and fixed times: it keeps the direction w^ of the line's momentum, so along
+// that ray the target is pi(r) dr ~ T(r w^) dr (the r^2 of the measure cancels the 1/|w|^2 of the coupling, and the
+// phonon propagator does not depend on w). Each chain starts on its own direction: its averages are compared with its
+// own 1D quadrature, and the per-chain differences pooled. One line kind is enough: at p = 0 the segment momenta of a
+// single line are 0, -w or -2w, all along w^ with one basis, so T(r w^) is the same function of a rescaled r for
+// every kind (the external kinds are exercised by the ratio test and the mixed chg_ph_momentum case).
+static void scl_w_case(test::Checks & check, const char * label, Line kind){
+    const std::array<double, 3> p {0., 0., 0.};
+    const double L {2.0}, t1 {0.6}, t2 {1.4};
+    const std::array<double, 3> dur {t1, t2 - t1, L - t2};
+    const int CHAINS {16};
+    const long BURN {2000}, STEPS {200000};
+    const double D {kind == Line::internal ? t2 - t1 : L - (t2 - t1)};
+
+    std::vector<double> d2s, d1s;
+    long accepted {0}, kept {0};
+    for (int c {0}; c < CHAINS; ++c) {
+        std::mt19937 start {static_cast<unsigned>(700 + c)};
+        std::normal_distribution<double> g {0., 0.5};
+        const std::array<double, 3> w0 {g(start), g(start), g(start)};
+        const double n0 {std::sqrt(w0[0]*w0[0] + w0[1]*w0[1] + w0[2]*w0[2])};
+        const std::array<double, 3> e {w0[0]/n0, w0[1]/n0, w0[2]/n0};
+
+        // exact averages along the ray: the band energies along e bound the width of T in r
+        const Eigen::Matrix<double, 4, 3> eig {weight::LKMatrix::diagonalizeLKHamiltonian(e)};
+        const double lam_min {std::min({eig(0,0), eig(0,1), eig(0,2)})};
+        std::vector<double> xr, wr;
+        gauss_legendre(400, 0., std::sqrt(60. / (lam_min * D)), xr, wr);
+        double Z {0.}, ex_r2 {0.}, ex_r {0.};
+        for (std::size_t i {0}; i < xr.size(); ++i) {
+            const double T {line_trace(kind, p, {xr[i]*e[0], xr[i]*e[1], xr[i]*e[2]}, dur)};
+            if (T <= 0.) { continue; }
+            Z += wr[i]*T; ex_r2 += wr[i]*T*xr[i]*xr[i]; ex_r += wr[i]*T*xr[i];
+        }
+        ex_r2 /= Z; ex_r /= Z;
+
+        test::Diagram d {1900ULL + static_cast<unsigned long long>(c), p, 4, 4};
+        build_line(d, kind, p, w0, t1, t2, L);
+        scl_momenta_update sclw {&d.cfg, &d.rng};
+        std::uniform_real_distribution<double> u {0., 1.};
+        const Vertex * a {d.cfg.diagram_head->next};
+        double s_r2 {0.}, s_r {0.}, worst_dir {0.};
+        for (long s {-BURN}; s < STEPS; ++s) {
+            const double r {sclw.attempt()};
+            if (r > 0. && u(d.rng) < r) { sclw.accept(); if (s >= 0) { ++accepted; } } else { sclw.reject(); }
+            if (s >= 0) {
+                const std::array<double, 3> & w {a->w};
+                const double r2 {w[0]*w[0] + w[1]*w[1] + w[2]*w[2]}, rr {std::sqrt(r2)};
+                s_r2 += r2; s_r += rr;
+                worst_dir = std::max({worst_dir, std::abs(w[0]/rr - e[0]), std::abs(w[1]/rr - e[1]), std::abs(w[2]/rr - e[2])});
+            }
+        }
+        if (worst_dir < 1e-12) { ++kept; }
+        d2s.push_back(s_r2 / STEPS / ex_r2 - 1.); d1s.push_back(s_r / STEPS / ex_r - 1.);
+    }
+    const MeanErr m2 {spread(d2s)}, m1 {spread(d1s)};
+    check(kept == CHAINS && std::abs(m2.mean / m2.err) < 4.5 && std::abs(m1.mean / m1.err) < 4.5,
+          "scl_momenta, %s: <|w|^2>/exact - 1 = %+.5f +- %.5f (%+.1f sig)  <|w|>/exact - 1 = %+.5f +- %.5f (%+.1f sig), "
+          "direction kept in %ld/%d chains, acceptance %.3f",
+          label, m2.mean, m2.err, m2.mean / m2.err, m1.mean, m1.err, m1.mean / m1.err, kept, CHAINS,
+          static_cast<double>(accepted) / (CHAINS * STEPS));
+}
+
+// scl_momenta's returned ratio on general p = 0 diagrams (internal and external lines, from a chain with all the
+// fixed-p updates), against the Metropolis-Hastings ratio rebuilt from scratch. In u = ln s (s = lambda^2) the move
+// (w, u) -> (lambda w, -u) has Jacobian s^{3N/2}; the couplings give s^{-N}; the proposal densities in u are
+// q_f = Gamma(s; N/2, S) s and, for the reverse draw 1/s from the new diagram, q_r = Gamma(1/s; N/2, S') / s:
+//     r = (T~'/T~) e^{-(S' - S)} s^{N/2} q_r / q_f,
+// T~ and S' from the sanitizer's rebuild after accept(). Also: every vertex's coupling refreshed to its new w, the
+// sign carried, and the diagram clean. With degenerate bands (A = B, C = 0) the ratio must be 1 and every move taken.
+static void scl_ratio_case(test::Checks & check, bool degenerate){
+    if (degenerate) { test::setLK({0.5, 0.5, 0.}); }
+    test::Diagram d {degenerate ? 5151ULL : 4343ULL, {0., 0., 0.}, 24, 8};
+    diagram_cfg * cfg {&d.cfg};
+    add_int_ph_update addi {cfg, &d.rng};  rm_int_ph_update rmi {cfg, &d.rng};
+    add_ext_ph_update adde {cfg, &d.rng};  rm_ext_ph_update rme {cfg, &d.rng};
+    swp_ph_update swp {cfg, &d.rng};       mv_tau_update mv {cfg, &d.rng};
+    chg_tau_update ch {cfg, &d.rng};       chg_ph_momentum chw {cfg, &d.rng};
+    scl_momenta_update sclw {cfg, &d.rng};
+    std::uniform_real_distribution<double> u {0., 1.};
+    std::uniform_int_distribution<int> pick {0, 8};
+
+    long checked {0}, with_ext {0}, sign_errors {0}, dirty {0}, proposed {0}, taken {0};
+    double worst {0.}, worst_coupling {0.}, worst_unit {0.};
+    for (long step {0}; step < 400000; ++step) {
+        const int which {pick(d.rng)};
+        if (which < 8) {
+            double r {-1.};
+            switch (which) { case 0: r = addi.attempt(); break; case 1: r = rmi.attempt(); break; case 2: r = adde.attempt(); break;
+                             case 3: r = rme.attempt(); break; case 4: r = swp.attempt(); break; case 5: r = mv.attempt(); break;
+                             case 6: r = ch.attempt(); break; default: r = chw.attempt(); }
+            if (!(r > 0. && u(d.rng) < r)) { continue; }
+            switch (which) { case 0: addi.accept(); break; case 1: rmi.accept(); break; case 2: adde.accept(); break;
+                             case 3: rme.accept(); break; case 4: swp.accept(); break; case 5: mv.accept(); break;
+                             case 6: ch.accept(); break; default: chw.accept(); }
+            continue;
+        }
+
+        const int n_lines {(d.internal.current_length + d.external.current_length) / 2};
+        const double T_before {cfg->diagram_head->right_component.trace()};
+        const double S_before {cfg->logWeightScale()};
+        const int sign_before {cfg->current_sign};
+        const double r {sclw.attempt()};
+        if (r < 0.) { sclw.reject(); continue; }
+        ++proposed;
+        worst_unit = std::max(worst_unit, std::abs(r - 1.));
+        if (!(u(d.rng) < r)) { sclw.reject(); continue; }
+        ++taken;
+        const double s {sclw.lambda * sclw.lambda};
+        sclw.accept();
+        const int sign_tracked {cfg->current_sign};
+        const numerical::SanitizeReport rep {numerical::sanitizeDiagram(cfg)};
+        if (!rep.clean()) { ++dirty; }
+        const double S_after {cfg->logWeightScale()};
+        const double k {0.5 * n_lines};
+        const double log_qf {proposal::gammaLogDensity(s, k, S_before) + std::log(s)};
+        const double log_qr {proposal::gammaLogDensity(1. / s, k, S_after) - std::log(s)};
+        const double expected {rep.trace_after / T_before
+                               * std::exp(-(S_after - S_before) + k * std::log(s) + log_qr - log_qf)};
+        worst = std::max(worst, std::abs(r / std::abs(expected) - 1.));
+        const int expected_sign {expected < 0. ? -1 : 1};
+        if (sclw.sign.proposed_sign != expected_sign || sign_tracked != sign_before * expected_sign
+            || sign_tracked != (rep.trace_after < 0. ? -1 : 1)) { ++sign_errors; }
+        for (VertexPointerManager * m : {&d.internal, &d.external}) {
+            for (int i {0}; i < m->current_length; ++i) {
+                const Vertex * v {m->selectVertex(i)};
+                for (int b {0}; b < 3; ++b) {
+                    const double g {Coupling::Strength::compute(v->w, v->ph_energy, v->diel_response, v->eff_masses[b])};
+                    worst_coupling = std::max(worst_coupling, std::abs(v->vertex_strength_component(b, b) / g - 1.));
+                }
+            }
+        }
+        if (d.external.current_length > 0) { ++with_ext; }
+        ++checked;
+    }
+    if (degenerate) {
+        check(proposed >= 1000 && taken == proposed && worst_unit < 1e-12 && dirty == 0,
+              "scl_momenta, degenerate bands (A = B, C = 0): %ld proposals, all taken, worst |ratio - 1| %.1e (exact heat bath)",
+              proposed, worst_unit);
+        test::setLK(test::AlAs);
+    }
+    else {
+        check(checked >= 1000 && with_ext >= 100 && worst < 1e-9 && worst_coupling < 1e-12 && dirty == 0 && sign_errors == 0,
+              "scl_momenta ratio vs rebuilt diagram (p = 0): %ld accepted moves (%ld with external lines), worst relative "
+              "deviation %.1e, couplings refreshed to %.1e, %ld sign errors, acceptance %.3f",
+              checked, with_ext, worst, worst_coupling, sign_errors, static_cast<double>(taken) / static_cast<double>(proposed));
+    }
+}
+
 int main(){
-    test::Checks check {"detailed balance of mv_tau, chg_tau, str_diagram, scl_diagram, chg_ph_momentum, chg_ph_energy and swp_ph"};
+    test::Checks check {"detailed balance of mv_tau, chg_tau, str_diagram, scl_diagram, chg_ph_momentum, chg_ph_energy, swp_ph and scl_momenta"};
     test::setLK(test::AlAs);
     mv_case(check, "internal line, moderate w", false, {0.6, -0.4, 0.5});
     mv_case(check, "internal line, large w   ", false, {6.0, -4.0, 5.0});
@@ -681,5 +845,10 @@ int main(){
     chg_w_case(check, "external, cre first", Line::ext_cre_first);
     chg_w_ratio_case(check);
     swp_ratio_case(check);
+    scl_w_case(check, "internal line      ", Line::internal);
+    chg_w_case(check, "p = 0, internal line      ", Line::internal, {0., 0., 0.}, true);
+    chg_w_case(check, "p = 0, external, cre first", Line::ext_cre_first, {0., 0., 0.}, true);
+    scl_ratio_case(check, false);
+    scl_ratio_case(check, true);
     return check.exit_code();
 }

@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <utility>
+#include <nlohmann/json.hpp>
 #include <simplemc/mc/json.hpp>
 #include <simplemc/mc/simulation_stats.hpp>
 #include <simplemc/serialize/concepts.hpp>
@@ -105,10 +107,22 @@ namespace checkpoint {
     }
 
     // Everything else (the diagram is restored separately, from readHeader, before the estimators exist).
+    // simplemc's load is strict: every update of the set must have an entry. An update added to the code after the
+    // checkpoint was written (e.g. scl_momenta) has none; it takes its entry from the freshly built set instead (the
+    // input's weight, zero counters), so older checkpoints still restart. The input fingerprint does not cover the
+    // updates, so this is the only place that has to tolerate them. Estimators need no such fill: a new estimator
+    // changes the fingerprint, and the restart is refused before this point.
     template <typename RNG, typename US, typename MS>
     void load(const std::filesystem::path & file, RNG & rng, US & us, MS & ms, simplemc::simulation_stats & stats){
-        DiagramState unused;
-        simplemc::load_json_checkpoint(file, rng, us, ms, stats, unused, [](const simplemc::json_serializer &){}, io);
+        simplemc::json_serializer s;
+        simplemc::read_json_file(s.root(), file, io);
+        simplemc::json_serializer fresh;
+        fresh.save_at("updates", us);
+        nlohmann::json & saved {s.root()["updates"]};
+        for (const auto & [name, entry] : fresh.root().at("updates").items()) {
+            if (!saved.contains(name)) { saved[name] = entry; }
+        }
+        simplemc::simplemc_load(std::as_const(s), rng, us, ms, stats);
     }
 }
 

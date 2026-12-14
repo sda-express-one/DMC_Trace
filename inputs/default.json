@@ -163,6 +163,9 @@
         "scl_diagram": {
             "weight": 1.0
         },
+        "scl_momenta": {
+            "weight": 0.0
+        },
         "str_diagram": {
             "weight": 1.0
         },

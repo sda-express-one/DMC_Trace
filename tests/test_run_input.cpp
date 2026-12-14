@@ -122,9 +122,12 @@ int main(){
                         && in.diagram.tau_fixed && in.diagram.tau_max == 100. && params.max_steps == 12345
                         && in.update_weights.at("swp_ph") == 0.25 && in.update_weights.at("chg_tau") == 0.};
         const bool kept {in.diagram.max_internal_lines == def.diagram.max_internal_lines && in.thermalization.rhat_max == def.thermalization.rhat_max
-                         && in.update_weights.at("add_int_ph") == 1. && params.steps_per_cycle == input::defaultParams().steps_per_cycle
+                         && in.update_weights.at("add_int_ph") == 1. && in.update_weights.at("scl_momenta") == 0.
+                         && params.steps_per_cycle == input::defaultParams().steps_per_cycle
                          && in.output.prefix == def.output.prefix};
-        check(set && kept, "a partial file sets the keys it names (2 phonon modes, fixed tau, weights) and keeps every other default");
+        check(set && kept && run_input {}.update_weights.at("scl_momenta") == 0.,
+              "a partial file sets the keys it names (2 phonon modes, fixed tau, weights) and keeps every other default "
+              "(opt-in scl_momenta: 0)");
 
         // statistics: active by default, its two keys read from config.measurements
         writeText(f, R"({"config": {"measurements": {"statistics_tau_cutoff": 2.5, "statistics_split_sign": true}}})");
@@ -227,7 +230,13 @@ int main(){
             in.diagram.tau_fixed = true; in.diagram.tau_D_start = in.diagram.tau_max; in.diagram.mu = 0.;
             for (const auto n : length_changing_updates) { in.update_weights[std::string {n}] = 0.; }
             in.measurements.statistics_tau_cutoff = 2. * in.diagram.tau_max; }), "statistics_tau_cutoff > tau_D_start (fixed length)");
-        check(ok == total, "validate: %d/%d settings classified correctly (4 valid, the rest rejected)", ok, total);
+        expect(rejected([](run_input & in){ in.diagram.p = {0.1, 0., 0.}; in.update_weights["scl_momenta"] = 0.01; }),
+               "scl_momenta at p != 0");
+        expect(!rejected([](run_input & in){
+            in.diagram.tau_fixed = true; in.diagram.tau_D_start = in.diagram.tau_max; in.diagram.mu = 0.;
+            for (const auto n : length_changing_updates) { in.update_weights[std::string {n}] = 0.; }
+            in.update_weights["scl_momenta"] = 0.01; }), "scl_momenta at p = 0, fixed tau (must pass)");
+        check(ok == total, "validate: %d/%d settings classified correctly (5 valid, the rest rejected)", ok, total);
     }
 
     // 4. globals
@@ -266,6 +275,7 @@ int main(){
         std::map<std::string, double> equal, skewed;
         for (const auto n : update_names) { equal[std::string {n}] = 1.; }
         for (const auto n : length_changing_updates) { equal[std::string {n}] = 0.; }
+        for (const auto n : opt_in_updates) { equal[std::string {n}] = 0.; }          // p = 0 only: tested on its own
         skewed = equal;
         skewed["add_int_ph"] = 3.;
         skewed["rm_ext_ph"] = 2.5;
