@@ -22,6 +22,7 @@
 # ignore folders
 build
 bin
+debug_binaries
 include/diagramc/tmp
 literature
 __pycache__
