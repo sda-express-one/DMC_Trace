@@ -1,4 +1,4 @@
-// A Metropolis chain with all the updates (scl_momenta only at p = 0) (two phonon modes, so chg_ph_energy has something to change), sanitized after EVERY accepted move.
+// A Metropolis chain with all the updates (two phonon modes, so chg_ph_energy has something to change), sanitized after EVERY accepted move.
 //
 // numerical::sanitizeDiagram checks the structure (links, tau ordering, tau_next == next->tau, tail at
 // current_tau_length), the lines and their manager registration, momentum conservation at every
@@ -15,9 +15,10 @@
 // invariant (both ends bitwise equal, and exactly p without external lines: diagram_cfg::p_ext) must hold after every
 // move. Then one shorter chain each on a diagonal plane (0.1, 0.1, -0.05), on (110) and on (111), where the wedge
 // sort has a tie and (111) a degenerate pair (weight::LKMatrix::canonicalDirection). In all of them the cached trace
-// must also match the gauge-free Tr[prod U A U^T] (SanitizeReport::reference_trace_dev). Finally two chains at p = 0,
-// the only place scl_momenta is allowed, with it added: the dilation keeps bases and masses, which must still be what
-// the scaled k implies.
+// must also match the gauge-free Tr[prod U A U^T] (SanitizeReport::reference_trace_dev). Finally two chains at p = 0.
+// scl_momenta runs in all of them: at p = 0 its ray branch keeps bases and masses, which must still be what the scaled
+// k implies; at p != 0 its random-walk branch re-diagonalises every segment at k' = p + lambda (k - p), on the
+// symmetry planes too.
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -66,9 +67,8 @@ int main(){
         chg_ph_momentum chw {cfg, &d.rng};     chg_ph_energy che {cfg, &d.rng};
         str_diagram_update strd {cfg, &d.rng};     scl_diagram_update scld {cfg, &d.rng};
         scl_momenta_update sclm {cfg, &d.rng};
-        const bool p_zero {p_ext[0] == 0. && p_ext[1] == 0. && p_ext[2] == 0.};
         std::uniform_real_distribution<double> u {0., 1.};
-        std::uniform_int_distribution<int> pick {0, p_zero ? 11 : 10};
+        std::uniform_int_distribution<int> pick {0, 11};
 
         for (long step {0}; step < runs[run].steps; ++step) {
             const int w {pick(d.rng)};

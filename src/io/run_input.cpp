@@ -200,11 +200,6 @@ namespace input {
             }
         }
         require(any, "updates: at least one weight > 0");
-        {
-            const auto it {in.update_weights.find("scl_momenta")};
-            require(it == in.update_weights.end() || it->second == 0. || p_zero,
-                    "updates: scl_momenta requires p = 0 (the dilation keeps the directions k^ only at p = 0)");
-        }
         require(d.tau_fixed || any_length, "updates: variable length needs chg_tau, str_diagram or scl_diagram with weight > 0");
         for (const auto & [a, b] : update_inverse_pairs) {
             const auto wa {in.update_weights.find(std::string {a})}, wb {in.update_weights.find(std::string {b})};

@@ -230,13 +230,13 @@ int main(){
             in.diagram.tau_fixed = true; in.diagram.tau_D_start = in.diagram.tau_max; in.diagram.mu = 0.;
             for (const auto n : length_changing_updates) { in.update_weights[std::string {n}] = 0.; }
             in.measurements.statistics_tau_cutoff = 2. * in.diagram.tau_max; }), "statistics_tau_cutoff > tau_D_start (fixed length)");
-        expect(rejected([](run_input & in){ in.diagram.p = {0.1, 0., 0.}; in.update_weights["scl_momenta"] = 0.01; }),
-               "scl_momenta at p != 0");
+        expect(!rejected([](run_input & in){ in.diagram.p = {0.1, 0., 0.}; in.update_weights["scl_momenta"] = 0.01; }),
+               "scl_momenta at p != 0 (must pass)");
         expect(!rejected([](run_input & in){
             in.diagram.tau_fixed = true; in.diagram.tau_D_start = in.diagram.tau_max; in.diagram.mu = 0.;
             for (const auto n : length_changing_updates) { in.update_weights[std::string {n}] = 0.; }
             in.update_weights["scl_momenta"] = 0.01; }), "scl_momenta at p = 0, fixed tau (must pass)");
-        check(ok == total, "validate: %d/%d settings classified correctly (5 valid, the rest rejected)", ok, total);
+        check(ok == total, "validate: %d/%d settings classified correctly (6 valid, the rest rejected)", ok, total);
     }
 
     // 4. globals

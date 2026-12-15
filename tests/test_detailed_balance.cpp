@@ -672,19 +672,34 @@ static void swp_ratio_case(test::Checks & check){
           sign_errors, negative_moves);
 }
 
-// scl_momenta alone on one line at p = 0 and fixed times: it keeps the direction w^ of the line's momentum, so along
-// that ray the target is pi(r) dr ~ T(r w^) dr (the r^2 of the measure cancels the 1/|w|^2 of the coupling, and the
-// phonon propagator does not depend on w). Each chain starts on its own direction: its averages are compared with its
-// own 1D quadrature, and the per-chain differences pooled. One line kind is enough: at p = 0 the segment momenta of a
-// single line are 0, -w or -2w, all along w^ with one basis, so T(r w^) is the same function of a rescaled r for
-// every kind (the external kinds are exercised by the ratio test and the mixed chg_ph_momentum case).
-static void scl_w_case(test::Checks & check, const char * label, Line kind){
-    const std::array<double, 3> p {0., 0., 0.};
+// scl_momenta alone on one line at fixed times: it keeps the direction w^ of the line's momentum, so along that ray
+// the target is pi(r) dr ~ T(p, r w^) dr (the r^2 of the measure cancels the 1/|w|^2 of the coupling, and the phonon
+// propagator does not depend on w), at any p. Each chain starts on its own direction: its averages are compared with
+// its own 1D quadrature, and the per-chain differences pooled. At p = 0 one line kind is enough for the ray branch
+// (the segment momenta of a single line are 0, -w or -2w, all along w^ with one basis, so T(r w^) is the same function
+// of a rescaled r for every kind); at p != 0 the segments p - w, p - 2w rotate with r and the kinds differ.
+// general = true forces the random-walk branch (automatic at p != 0): at p = 0 it must reproduce the same averages.
+static void scl_w_case(test::Checks & check, const char * label, Line kind,
+                       std::array<double, 3> p = {0., 0., 0.}, bool general = false){
     const double L {2.0}, t1 {0.6}, t2 {1.4};
     const std::array<double, 3> dur {t1, t2 - t1, L - t2};
     const int CHAINS {16};
     const long BURN {2000}, STEPS {200000};
     const double D {kind == Line::internal ? t2 - t1 : L - (t2 - t1)};
+    const double pn {std::sqrt(p[0]*p[0] + p[1]*p[1] + p[2]*p[2])};
+    // at p != 0 the segment directions vary with r: bound the width of T with the smallest LK eigenvalue over directions
+    double lam_all {1e300};
+    if (pn > 0.) {
+        std::vector<double> xc, wc;
+        gauss_legendre(48, -1., 1., xc, wc);
+        for (double c : xc) {
+            for (int j {0}; j < 96; ++j) {
+                const double ph {2.*std::numbers::pi*j/96}, sn {std::sqrt(1. - c*c)};
+                const Eigen::Matrix<double, 4, 3> eig {weight::LKMatrix::diagonalizeLKHamiltonian({sn*std::cos(ph), sn*std::sin(ph), c})};
+                lam_all = std::min({lam_all, eig(0,0), eig(0,1), eig(0,2)});
+            }
+        }
+    }
 
     std::vector<double> d2s, d1s;
     long accepted {0}, kept {0};
@@ -697,9 +712,9 @@ static void scl_w_case(test::Checks & check, const char * label, Line kind){
 
         // exact averages along the ray: the band energies along e bound the width of T in r
         const Eigen::Matrix<double, 4, 3> eig {weight::LKMatrix::diagonalizeLKHamiltonian(e)};
-        const double lam_min {std::min({eig(0,0), eig(0,1), eig(0,2)})};
+        const double lam_min {pn > 0. ? lam_all : std::min({eig(0,0), eig(0,1), eig(0,2)})};
         std::vector<double> xr, wr;
-        gauss_legendre(400, 0., std::sqrt(60. / (lam_min * D)), xr, wr);
+        gauss_legendre(400, 0., pn + std::sqrt(60. / (lam_min * D)), xr, wr);
         double Z {0.}, ex_r2 {0.}, ex_r {0.};
         for (std::size_t i {0}; i < xr.size(); ++i) {
             const double T {line_trace(kind, p, {xr[i]*e[0], xr[i]*e[1], xr[i]*e[2]}, dur)};
@@ -711,6 +726,7 @@ static void scl_w_case(test::Checks & check, const char * label, Line kind){
         test::Diagram d {1900ULL + static_cast<unsigned long long>(c), p, 4, 4};
         build_line(d, kind, p, w0, t1, t2, L);
         scl_momenta_update sclw {&d.cfg, &d.rng};
+        sclw.force_general = general;
         std::uniform_real_distribution<double> u {0., 1.};
         const Vertex * a {d.cfg.diagram_head->next};
         double s_r2 {0.}, s_r {0.}, worst_dir {0.};
@@ -729,9 +745,9 @@ static void scl_w_case(test::Checks & check, const char * label, Line kind){
     }
     const MeanErr m2 {spread(d2s)}, m1 {spread(d1s)};
     check(kept == CHAINS && std::abs(m2.mean / m2.err) < 4.5 && std::abs(m1.mean / m1.err) < 4.5,
-          "scl_momenta, %s: <|w|^2>/exact - 1 = %+.5f +- %.5f (%+.1f sig)  <|w|>/exact - 1 = %+.5f +- %.5f (%+.1f sig), "
+          "scl_momenta (%s), %s: <|w|^2>/exact - 1 = %+.5f +- %.5f (%+.1f sig)  <|w|>/exact - 1 = %+.5f +- %.5f (%+.1f sig), "
           "direction kept in %ld/%d chains, acceptance %.3f",
-          label, m2.mean, m2.err, m2.mean / m2.err, m1.mean, m1.err, m1.mean / m1.err, kept, CHAINS,
+          general || pn > 0. ? "random walk" : "Gamma", label, m2.mean, m2.err, m2.mean / m2.err, m1.mean, m1.err, m1.mean / m1.err, kept, CHAINS,
           static_cast<double>(accepted) / (CHAINS * STEPS));
 }
 
@@ -742,15 +758,21 @@ static void scl_w_case(test::Checks & check, const char * label, Line kind){
 //     r = (T~'/T~) e^{-(S' - S)} s^{N/2} q_r / q_f,
 // T~ and S' from the sanitizer's rebuild after accept(). Also: every vertex's coupling refreshed to its new w, the
 // sign carried, and the diagram clean. With degenerate bands (A = B, C = 0) the ratio must be 1 and every move taken.
-static void scl_ratio_case(test::Checks & check, bool degenerate){
+// The random-walk branch (p != 0, or general = true at p = 0): the proposal is symmetric in u = ln lambda, the move
+// (w, u) -> (lambda w, -u) has Jacobian lambda^{3N} and the couplings give lambda^{-2N}, so
+//     r = (T~'/T~) e^{-(S' - S)} lambda^N,
+// with every segment re-diagonalised at k' = p + lambda (k - p).
+static void scl_ratio_case(test::Checks & check, bool degenerate, std::array<double, 3> p = {0., 0., 0.}, bool general = false){
     if (degenerate) { test::setLK({0.5, 0.5, 0.}); }
-    test::Diagram d {degenerate ? 5151ULL : 4343ULL, {0., 0., 0.}, 24, 8};
+    const bool rw {general || p[0] != 0. || p[1] != 0. || p[2] != 0.};
+    test::Diagram d {degenerate ? 5151ULL : (rw ? 4545ULL : 4343ULL), p, 24, 8};
     diagram_cfg * cfg {&d.cfg};
     add_int_ph_update addi {cfg, &d.rng};  rm_int_ph_update rmi {cfg, &d.rng};
     add_ext_ph_update adde {cfg, &d.rng};  rm_ext_ph_update rme {cfg, &d.rng};
     swp_ph_update swp {cfg, &d.rng};       mv_tau_update mv {cfg, &d.rng};
     chg_tau_update ch {cfg, &d.rng};       chg_ph_momentum chw {cfg, &d.rng};
     scl_momenta_update sclw {cfg, &d.rng};
+    sclw.force_general = general;
     std::uniform_real_distribution<double> u {0., 1.};
     std::uniform_int_distribution<int> pick {0, 8};
 
@@ -789,8 +811,9 @@ static void scl_ratio_case(test::Checks & check, bool degenerate){
         const double k {0.5 * n_lines};
         const double log_qf {proposal::gammaLogDensity(s, k, S_before) + std::log(s)};
         const double log_qr {proposal::gammaLogDensity(1. / s, k, S_after) - std::log(s)};
-        const double expected {rep.trace_after / T_before
-                               * std::exp(-(S_after - S_before) + k * std::log(s) + log_qr - log_qf)};
+        const double expected {rw ? rep.trace_after / T_before * std::exp(-(S_after - S_before) + n_lines * std::log(sclw.lambda))
+                                  : rep.trace_after / T_before
+                                    * std::exp(-(S_after - S_before) + k * std::log(s) + log_qr - log_qf)};
         worst = std::max(worst, std::abs(r / std::abs(expected) - 1.));
         const int expected_sign {expected < 0. ? -1 : 1};
         if (sclw.sign.proposed_sign != expected_sign || sign_tracked != sign_before * expected_sign
@@ -815,9 +838,9 @@ static void scl_ratio_case(test::Checks & check, bool degenerate){
     }
     else {
         check(checked >= 1000 && with_ext >= 100 && worst < 1e-9 && worst_coupling < 1e-12 && dirty == 0 && sign_errors == 0,
-              "scl_momenta ratio vs rebuilt diagram (p = 0): %ld accepted moves (%ld with external lines), worst relative "
-              "deviation %.1e, couplings refreshed to %.1e, %ld sign errors, acceptance %.3f",
-              checked, with_ext, worst, worst_coupling, sign_errors, static_cast<double>(taken) / static_cast<double>(proposed));
+              "scl_momenta ratio vs rebuilt diagram (p = (%.2f, %.2f, %.2f), %s): %ld accepted moves (%ld with external lines), "
+              "worst relative deviation %.1e, couplings refreshed to %.1e, %ld sign errors, acceptance %.3f",
+              p[0], p[1], p[2], rw ? "random walk" : "Gamma", checked, with_ext, worst, worst_coupling, sign_errors, static_cast<double>(taken) / static_cast<double>(proposed));
     }
 }
 
@@ -850,5 +873,15 @@ int main(){
     chg_w_case(check, "p = 0, external, cre first", Line::ext_cre_first, {0., 0., 0.}, true);
     scl_ratio_case(check, false);
     scl_ratio_case(check, true);
+    // p != 0: the random-walk branch, and at p = 0 forced, against the same quadrature / rebuilt ratios
+    scl_w_case(check, "p = 0 forced, internal  ", Line::internal, {0., 0., 0.}, true);
+    scl_w_case(check, "p != 0, internal line  ", Line::internal, {0.30, -0.20, 0.25});
+    scl_w_case(check, "p != 0, ext, ann first ", Line::ext_ann_first, {0.30, -0.20, 0.25});
+    scl_w_case(check, "p != 0, ext, cre first ", Line::ext_cre_first, {0.30, -0.20, 0.25});
+    chg_w_case(check, "p != 0, internal line      ", Line::internal, {0.30, -0.20, 0.25}, true);
+    chg_w_case(check, "p != 0, external, cre first", Line::ext_cre_first, {0.30, -0.20, 0.25}, true);
+    scl_ratio_case(check, false, {0., 0., 0.}, true);
+    scl_ratio_case(check, false, {0.11, -0.07, 0.05});
+    scl_ratio_case(check, false, {0.15, 0., 0.});
     return check.exit_code();
 }

@@ -229,7 +229,7 @@ must be zero or both non-zero.
 | `chg_ph_momentum` | new momentum for a line |
 | `chg_ph_energy` | new phonon mode for a line (useless with one mode: give it weight 0) |
 | `chg_tau`, `str_diagram`, `scl_diagram` | change τ_D: weight 0 in fixed mode, at least one > 0 in variable mode |
-| `scl_momenta` | multiply every phonon momentum by one factor λ (λ² drawn from its exact Gamma distribution along the ray): moves the momentum scale (polaron size) in one step, which local moves relax slowly at strong coupling. Only at `p` = 0; allowed in fixed mode. O(diagram size) per call, so give it a small weight, e.g. 0.005 against the default 1s (about one call per 4·10³ steps) |
+| `scl_momenta` | multiply every phonon momentum by one factor λ (k → p + λ(k − p) on every segment, rebuilt from momentum conservation and re-diagonalised): moves the momentum scale (polaron size) in one step, which local moves relax slowly at strong coupling. At `p` = 0, λ² is drawn from its exact Gamma distribution along the ray (acceptance 1 for A = B, C = 0); at `p` ≠ 0, a Metropolis random walk in ln λ (acceptance about 70%). O(diagram size) LK diagonalisations per call (≈ 50 local steps at α = 10): weight e.g. 0.005 against the default 1s (about one call per 4·10³ steps, ~1% of the time) at `p` = 0, 0.01–0.02 at `p` ≠ 0. Allowed in fixed mode |
 
 All defaults are 1, except `scl_momenta` (0: opt-in, so older inputs keep their update mix). A larger weight on one side of a pair pays only where its proposals are mostly accepted; see
 `markdown_notes/lk_bands_implementation.md` §16.5.
