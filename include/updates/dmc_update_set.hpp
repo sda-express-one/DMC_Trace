@@ -22,6 +22,7 @@
 #include "updates/str_diagram.hpp"
 #include "updates/scl_diagram.hpp"
 #include "updates/scl_momenta.hpp"
+#include "updates/cyc_shift.hpp"
 
 // All updates in one simplemc::update_set, selected by simplemc::metropolis_kernel with probability proportional
 // to their weights. add/rm of internal and of external lines are linked inverse pairs: rebuild_distribution sets
@@ -30,16 +31,17 @@
 // the SignCounter) or -1 for an impossible proposal, which the kernel rejects.
 using dmc_update_set = simplemc::update_set<add_int_ph_update, rm_int_ph_update, add_ext_ph_update, rm_ext_ph_update,
                                             swp_ph_update, mv_tau_update, chg_tau_update, chg_ph_momentum, chg_ph_energy,
-                                            str_diagram_update, scl_diagram_update, scl_momenta_update>;
+                                            str_diagram_update, scl_diagram_update, scl_momenta_update,
+                                            cyc_shift_update>;
 
 // names in the set's order: the keys of the input file's "updates" block
-inline constexpr std::array<std::string_view, 12> update_names {
+inline constexpr std::array<std::string_view, 13> update_names {
     "add_int_ph", "rm_int_ph", "add_ext_ph", "rm_ext_ph", "swp_ph", "mv_tau", "chg_tau",
-    "chg_ph_momentum", "chg_ph_energy", "str_diagram", "scl_diagram", "scl_momenta"};
+    "chg_ph_momentum", "chg_ph_energy", "str_diagram", "scl_diagram", "scl_momenta", "cyc_shift"};
 
 // updates that are off unless the input gives them a weight (default 0 instead of 1), so that inputs written before
 // they existed keep their update mix
-inline constexpr std::array<std::string_view, 1> opt_in_updates {"scl_momenta"};
+inline constexpr std::array<std::string_view, 2> opt_in_updates {"scl_momenta", "cyc_shift"};
 
 inline constexpr std::array<std::pair<std::string_view, std::string_view>, 2> update_inverse_pairs {{
     {"add_int_ph", "rm_int_ph"}, {"add_ext_ph", "rm_ext_ph"}}};

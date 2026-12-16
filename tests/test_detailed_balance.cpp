@@ -24,6 +24,11 @@
 //     multi-line diagrams from a chain with all updates, against the diagram rebuilt from scratch.
 //   swp_ph: the returned ratio on the same kind of diagrams, against the rebuilt weights before and after
 //     the swap, separately for vertices of equal and of opposite types.
+//   cyc_shift: the returned ratio (1 up to rounding) on general multi-line diagrams against the diagram rebuilt from
+//     scratch, including shifts that leave no external line (ends snapped to p); and the exact stationary law of
+//     the move alone on a frozen diagram: each shift is an independent uniform rotation, so every line is external
+//     a fraction arc / tau_D of the steps, arc = its forward length from creation to annihilation (no winding
+//     external line in that diagram: those forbid the cuts between their vertices).
 //   scl_momenta (p = 0): one line at fixed times, alone - it keeps the direction of w, so the target over
 //     r = |w| along that ray is T(r w^) dr (1D quadrature, per chain); mixed with chg_ph_momentum it must
 //     reproduce the 3D averages of the chg_ph_momentum case at p = 0. The returned ratio on multi-line p = 0
@@ -52,6 +57,7 @@
 #include "updates/rm_external_ph.hpp"
 #include "updates/swp_ph.hpp"
 #include "updates/scl_momenta.hpp"
+#include "updates/cyc_shift.hpp"
 #include "utils/prop_distribs.hpp"
 
 using M3 = Eigen::Matrix3d;
@@ -842,8 +848,137 @@ static void scl_ratio_case(test::Checks & check, bool degenerate, std::array<dou
     }
 }
 
+// cyc_shift on multi-line diagrams from a chain with the local updates: the returned ratio against the rebuilt diagram
+// (e^{-(S' - S)} T'/T, which must also be 1 up to rounding), the sign, and a clean sanitizer report after every accept
+static void cyc_ratio_case(test::Checks & check, bool degenerate, std::array<double, 3> p){
+    if (degenerate) { test::setLK({0.5, 0.5, 0.}); }
+    test::Diagram d {degenerate ? 6161ULL : 6262ULL, p, 24, 8};
+    diagram_cfg * cfg {&d.cfg};
+    add_int_ph_update addi {cfg, &d.rng};  rm_int_ph_update rmi {cfg, &d.rng};
+    add_ext_ph_update adde {cfg, &d.rng};  rm_ext_ph_update rme {cfg, &d.rng};
+    swp_ph_update swp {cfg, &d.rng};       mv_tau_update mv {cfg, &d.rng};
+    chg_tau_update ch {cfg, &d.rng};       chg_ph_momentum chw {cfg, &d.rng};
+    cyc_shift_update cyc {cfg, &d.rng};
+    std::uniform_real_distribution<double> u {0., 1.};
+    std::uniform_int_distribution<int> pick {0, 8};
+
+    long checked {0}, impossible {0}, rejected {0}, changed_ext {0}, snapped {0}, sign_errors {0}, dirty {0};
+    double worst {0.}, worst_unit {0.};
+    for (long step {0}; step < 400000; ++step) {
+        const int which {pick(d.rng)};
+        if (which < 8) {
+            double r {-1.};
+            switch (which) { case 0: r = addi.attempt(); break; case 1: r = rmi.attempt(); break; case 2: r = adde.attempt(); break;
+                             case 3: r = rme.attempt(); break; case 4: r = swp.attempt(); break; case 5: r = mv.attempt(); break;
+                             case 6: r = ch.attempt(); break; default: r = chw.attempt(); }
+            if (!(r > 0. && u(d.rng) < r)) { continue; }
+            switch (which) { case 0: addi.accept(); break; case 1: rmi.accept(); break; case 2: adde.accept(); break;
+                             case 3: rme.accept(); break; case 4: swp.accept(); break; case 5: mv.accept(); break;
+                             case 6: ch.accept(); break; default: chw.accept(); }
+            continue;
+        }
+
+        const double T_before {cfg->diagram_head->right_component.trace()};
+        const double S_before {cfg->logWeightScale()};
+        const int sign_before {cfg->current_sign};
+        const int ext_before {d.external.current_length};
+        const double r {cyc.attempt()};
+        if (r < 0.) { ++impossible; cyc.reject(); continue; }
+        worst_unit = std::max(worst_unit, std::abs(r - 1.));
+        if (!(u(d.rng) < r)) { ++rejected; cyc.reject(); continue; }
+        cyc.accept();
+        const int sign_tracked {cfg->current_sign};
+        const numerical::SanitizeReport rep {numerical::sanitizeDiagram(cfg)};
+        if (!rep.clean()) { ++dirty; }
+        const double expected {rep.trace_after / T_before * std::exp(-(cfg->logWeightScale() - S_before))};
+        worst = std::max(worst, std::abs(r / std::abs(expected) - 1.));
+        const int expected_sign {expected < 0. ? -1 : 1};
+        if (cyc.sign.proposed_sign != expected_sign || sign_tracked != sign_before * expected_sign
+            || sign_tracked != (rep.trace_after < 0. ? -1 : 1)) { ++sign_errors; }
+        if (d.external.current_length != ext_before) { ++changed_ext; }
+        if (ext_before > 0 && d.external.current_length == 0) { ++snapped; }
+        ++checked;
+    }
+    check(checked >= 5000 && changed_ext >= 1000 && snapped >= 100 && worst < 1e-10 && worst_unit < 1e-8 && dirty == 0
+          && sign_errors == 0,
+          "cyc_shift ratio vs rebuilt diagram (p = (%.2f, %.2f, %.2f)%s): %ld accepted shifts (%ld changed n_ext, %ld left "
+          "no external line), worst relative deviation %.1e, worst |ratio - 1| %.1e, %ld sign errors, %ld dirty, "
+          "%ld impossible, %ld rejected",
+          p[0], p[1], p[2], degenerate ? ", A = B, C = 0" : "", checked, changed_ext, snapped, worst, worst_unit,
+          sign_errors, dirty, impossible, rejected);
+    if (degenerate) { test::setLK(test::AlAs); }
+}
+
+// cyc_shift alone on a frozen diagram: a shift by a uniform delta composed with any rotation is again uniform, so the
+// steps are independent uniform rotations of the same circle of vertices. A line is external exactly when the cut
+// falls on its forward arc (creation -> annihilation around the circle): fraction arc / tau_D, exactly.
+static void cyc_law_case(test::Checks & check, std::array<double, 3> p, unsigned long long seed){
+    test::Diagram d {seed, p, 24, 12};
+    diagram_cfg * cfg {&d.cfg};
+    add_int_ph_update addi {cfg, &d.rng};  rm_int_ph_update rmi {cfg, &d.rng};
+    add_ext_ph_update adde {cfg, &d.rng};  rm_ext_ph_update rme {cfg, &d.rng};
+    mv_tau_update mv {cfg, &d.rng};        chg_ph_momentum chw {cfg, &d.rng};
+    cyc_shift_update cyc {cfg, &d.rng};
+    std::uniform_real_distribution<double> u {0., 1.};
+    std::uniform_int_distribution<int> pick {0, 5};
+    // grow a diagram with several lines of both kinds, none of them winding (an external line created before it is
+    // annihilated forbids the cuts between its vertices, and the law below would then be conditional)
+    const auto winding {[&](){
+        for (int i {0}; i < d.external.current_length; i += 2) {
+            const Vertex * c {d.external.selectVertex(i)};
+            if (c->tau < c->conj_vertex->tau) { return true; }
+        }
+        return false;
+    }};
+    for (long step {0}; step < 200000 || d.internal.current_length < 6 || d.external.current_length < 2 || winding(); ++step) {
+        const int which {pick(d.rng)};
+        double r {-1.};
+        switch (which) { case 0: r = addi.attempt(); break; case 1: r = rmi.attempt(); break; case 2: r = adde.attempt(); break;
+                         case 3: r = rme.attempt(); break; case 4: r = mv.attempt(); break; default: r = chw.attempt(); }
+        if (!(r > 0. && u(d.rng) < r)) { continue; }
+        switch (which) { case 0: addi.accept(); break; case 1: rmi.accept(); break; case 2: adde.accept(); break;
+                         case 3: rme.accept(); break; case 4: mv.accept(); break; default: chw.accept(); }
+        if (step > 2000000) { break; }
+    }
+
+    const double tau_D {cfg->diagram_tail->tau};
+    struct LineArc { const Vertex * creation; double arc; long external {0}; };
+    std::vector<LineArc> lines;
+    double arcs {0.};
+    for (const VertexPointerManager * m : {&d.internal, &d.external}) {
+        for (int i {0}; i < m->current_length; i += 2) {
+            const Vertex * c {m->selectVertex(i)};
+            const Vertex * a {c->conj_vertex};
+            const double arc {std::abs(c->type) == 1 ? a->tau - c->tau : tau_D - c->tau + a->tau};
+            lines.push_back({c, arc});
+            arcs += arc;
+        }
+    }
+
+    const long STEPS {200000};
+    long not_taken {0};
+    double sum_ext {0.};
+    for (long step {0}; step < STEPS; ++step) {
+        const double r {cyc.attempt()};
+        if (r > 0. && u(d.rng) < r) { cyc.accept(); } else { cyc.reject(); ++not_taken; }
+        for (auto & l : lines) { if (std::abs(l.creation->type) == 2) { ++l.external; } }
+        sum_ext += 0.5 * d.external.current_length;
+    }
+    double worst_z {0.};
+    for (const auto & l : lines) {
+        const double f {static_cast<double>(l.external) / STEPS}, a {l.arc / tau_D};
+        worst_z = std::max(worst_z, std::abs(f - a) / std::sqrt(a * (1. - a) / STEPS));
+    }
+    const double clean {numerical::sanitizeDiagram(cfg).clean() ? 1. : 0.};
+    const double mean_ext {sum_ext / STEPS}, expected_ext {arcs / tau_D};
+    check(lines.size() >= 4 && worst_z < 5. && not_taken < STEPS / 1000 && clean == 1.,
+          "cyc_shift alone (p = (%.2f, %.2f, %.2f)): %zu lines, fraction external vs arc/tau_D: worst %.1f sigma; "
+          "<n_ext> %.4f vs %.4f; %ld of %ld steps not taken",
+          p[0], p[1], p[2], lines.size(), worst_z, mean_ext, expected_ext, not_taken, STEPS);
+}
+
 int main(){
-    test::Checks check {"detailed balance of mv_tau, chg_tau, str_diagram, scl_diagram, chg_ph_momentum, chg_ph_energy, swp_ph and scl_momenta"};
+    test::Checks check {"detailed balance of mv_tau, chg_tau, str_diagram, scl_diagram, chg_ph_momentum, chg_ph_energy, swp_ph, scl_momenta and cyc_shift"};
     test::setLK(test::AlAs);
     mv_case(check, "internal line, moderate w", false, {0.6, -0.4, 0.5});
     mv_case(check, "internal line, large w   ", false, {6.0, -4.0, 5.0});
@@ -881,5 +1016,11 @@ int main(){
     scl_ratio_case(check, false, {0., 0., 0.}, true);
     scl_ratio_case(check, false, {0.11, -0.07, 0.05});
     scl_ratio_case(check, false, {0.15, 0., 0.});
+    cyc_ratio_case(check, false, {0., 0., 0.});
+    cyc_ratio_case(check, false, {0.11, -0.07, 0.05});
+    cyc_ratio_case(check, false, {0.15, 0., 0.});
+    cyc_ratio_case(check, true, {0., 0., 0.});
+    cyc_law_case(check, {0., 0., 0.}, 7171ULL);
+    cyc_law_case(check, {0.12, -0.05, 0.08}, 7272ULL);
     return check.exit_code();
 }

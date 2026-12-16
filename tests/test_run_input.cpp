@@ -123,11 +123,12 @@ int main(){
                         && in.update_weights.at("swp_ph") == 0.25 && in.update_weights.at("chg_tau") == 0.};
         const bool kept {in.diagram.max_internal_lines == def.diagram.max_internal_lines && in.thermalization.rhat_max == def.thermalization.rhat_max
                          && in.update_weights.at("add_int_ph") == 1. && in.update_weights.at("scl_momenta") == 0.
+                         && in.update_weights.at("cyc_shift") == 0.
                          && params.steps_per_cycle == input::defaultParams().steps_per_cycle
                          && in.output.prefix == def.output.prefix};
-        check(set && kept && run_input {}.update_weights.at("scl_momenta") == 0.,
+        check(set && kept && run_input {}.update_weights.at("scl_momenta") == 0. && run_input {}.update_weights.at("cyc_shift") == 0.,
               "a partial file sets the keys it names (2 phonon modes, fixed tau, weights) and keeps every other default "
-              "(opt-in scl_momenta: 0)");
+              "(opt-in scl_momenta, cyc_shift: 0)");
 
         // statistics: active by default, its two keys read from config.measurements
         writeText(f, R"({"config": {"measurements": {"statistics_tau_cutoff": 2.5, "statistics_split_sign": true}}})");
@@ -275,7 +276,7 @@ int main(){
         std::map<std::string, double> equal, skewed;
         for (const auto n : update_names) { equal[std::string {n}] = 1.; }
         for (const auto n : length_changing_updates) { equal[std::string {n}] = 0.; }
-        for (const auto n : opt_in_updates) { equal[std::string {n}] = 0.; }          // p = 0 only: tested on its own
+        for (const auto n : opt_in_updates) { equal[std::string {n}] = 0.; }          // tested on their own
         skewed = equal;
         skewed["add_int_ph"] = 3.;
         skewed["rm_ext_ph"] = 2.5;
@@ -287,6 +288,16 @@ int main(){
               "metropolis_kernel, alpha = 0.5, tau_D = 10: <n_int> %.4f +- %.4f (equal weights) vs %.4f +- %.4f (add_int x3) [%.1f sigma]; "
               "<n_ext> %.4f +- %.4f vs %.4f +- %.4f (rm_ext x2.5) [%.1f sigma]",
               a.n_int, a.e_int, b.n_int, b.e_int, zi, a.n_ext, a.e_ext, b.n_ext, b.e_ext, ze);
+
+        // cyc_shift (weight-preserving rotation of the time origin) must not change the distribution either
+        std::map<std::string, double> with_cyc {equal};
+        with_cyc["cyc_shift"] = 1.;
+        const Orders c {sample(13, with_cyc, steps)};
+        const double ci {(a.n_int - c.n_int) / std::hypot(a.e_int, c.e_int)}, ce {(a.n_ext - c.n_ext) / std::hypot(a.e_ext, c.e_ext)};
+        check(std::abs(ci) < 4. && std::abs(ce) < 4.,
+              "metropolis_kernel with cyc_shift (weight 1): <n_int> %.4f +- %.4f vs %.4f +- %.4f [%.1f sigma]; "
+              "<n_ext> %.4f +- %.4f vs %.4f +- %.4f [%.1f sigma]",
+              a.n_int, a.e_int, c.n_int, c.e_int, ci, a.n_ext, a.e_ext, c.n_ext, c.e_ext, ce);
     }
 
     // 7. the repository's input files (inputs/**/*.json): every one loads and validates (no stale or unknown key),

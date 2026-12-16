@@ -19,7 +19,8 @@ dmc_update_set makeUpdateSet(diagram_cfg * cfg, simplemc::xoshiro256ss * rng, co
         simplemc::update {chg_ph_energy {cfg, rng}, std::string {update_names[8]}, w(update_names[8])},
         simplemc::update {str_diagram_update {cfg, rng}, std::string {update_names[9]}, w(update_names[9])},
         simplemc::update {scl_diagram_update {cfg, rng}, std::string {update_names[10]}, w(update_names[10])},
-        simplemc::update {scl_momenta_update {cfg, rng}, std::string {update_names[11]}, w(update_names[11])}};
+        simplemc::update {scl_momenta_update {cfg, rng}, std::string {update_names[11]}, w(update_names[11])},
+        simplemc::update {cyc_shift_update {cfg, rng}, std::string {update_names[12]}, w(update_names[12])}};
     for (const auto & [a, b] : update_inverse_pairs) { us.link_pair(a, b); }
     us.rebuild_distribution();
     return us;

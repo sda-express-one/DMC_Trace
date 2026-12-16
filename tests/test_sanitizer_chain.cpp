@@ -18,7 +18,8 @@
 // must also match the gauge-free Tr[prod U A U^T] (SanitizeReport::reference_trace_dev). Finally two chains at p = 0.
 // scl_momenta runs in all of them: at p = 0 its ray branch keeps bases and masses, which must still be what the scaled
 // k implies; at p != 0 its random-walk branch re-diagonalises every segment at k' = p + lambda (k - p), on the
-// symmetry planes too.
+// symmetry planes too. cyc_shift also runs in all of them: it rotates the time origin, moves lines between the two
+// managers, and snaps the ends to p when no external line is left.
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -37,15 +38,16 @@
 #include "updates/str_diagram.hpp"
 #include "updates/scl_diagram.hpp"
 #include "updates/scl_momenta.hpp"
+#include "updates/cyc_shift.hpp"
 
 int main(){
     test::Checks check {"sanitizer after every accepted move, all updates"};
     test::setLK(test::AlAs);
 
-    const char * name[12] {"add_int", "rm_int", "add_ext", "rm_ext", "swp", "mv_tau", "chg_tau", "chg_w", "chg_ph_e", "str_diag", "scl_diag",
-                           "scl_mom"};
-    const long min_accepted[12] {500, 500, 300, 300, 30, 1000, 10000, 1000, 1000, 1000, 1000, 1000};
-    long accepted[12] {}, nonfinite[12] {}, dirty[12] {};
+    const char * name[13] {"add_int", "rm_int", "add_ext", "rm_ext", "swp", "mv_tau", "chg_tau", "chg_w", "chg_ph_e", "str_diag", "scl_diag",
+                           "scl_mom", "cyc_shf"};
+    const long min_accepted[13] {500, 500, 300, 300, 30, 1000, 10000, 1000, 1000, 1000, 1000, 1000, 1000};
+    long accepted[13] {}, nonfinite[13] {}, dirty[13] {};
     long sanitized {0}, with_external {0}, max_internal {0}, max_external {0}, on_plane_line_free {0};
     long on_lines {0};
     double worst_overlap {0.}, worst_trace {0.}, worst_reference {0.};
@@ -66,21 +68,21 @@ int main(){
         swp_ph_update swp {cfg, &d.rng};       mv_tau_update mv {cfg, &d.rng};     chg_tau_update ch {cfg, &d.rng};
         chg_ph_momentum chw {cfg, &d.rng};     chg_ph_energy che {cfg, &d.rng};
         str_diagram_update strd {cfg, &d.rng};     scl_diagram_update scld {cfg, &d.rng};
-        scl_momenta_update sclm {cfg, &d.rng};
+        scl_momenta_update sclm {cfg, &d.rng};       cyc_shift_update cyc {cfg, &d.rng};
         std::uniform_real_distribution<double> u {0., 1.};
-        std::uniform_int_distribution<int> pick {0, 11};
+        std::uniform_int_distribution<int> pick {0, 12};
 
         for (long step {0}; step < runs[run].steps; ++step) {
             const int w {pick(d.rng)};
             double r {-1.};
             switch (w) { case 0: r = addi.attempt(); break; case 1: r = rmi.attempt(); break; case 2: r = adde.attempt(); break;
                          case 3: r = rme.attempt(); break; case 4: r = swp.attempt(); break; case 5: r = mv.attempt(); break;
-                         case 6: r = ch.attempt(); break; case 7: r = chw.attempt(); break; case 8: r = che.attempt(); break; case 9: r = strd.attempt(); break; case 10: r = scld.attempt(); break; default: r = sclm.attempt(); }
+                         case 6: r = ch.attempt(); break; case 7: r = chw.attempt(); break; case 8: r = che.attempt(); break; case 9: r = strd.attempt(); break; case 10: r = scld.attempt(); break; case 11: r = sclm.attempt(); break; default: r = cyc.attempt(); }
             if (!std::isfinite(r)) { ++nonfinite[w]; }
             if (!(r > 0. && u(d.rng) < r)) { continue; }
             switch (w) { case 0: addi.accept(); break; case 1: rmi.accept(); break; case 2: adde.accept(); break;
                          case 3: rme.accept(); break; case 4: swp.accept(); break; case 5: mv.accept(); break;
-                         case 6: ch.accept(); break; case 7: chw.accept(); break; case 8: che.accept(); break; case 9: strd.accept(); break; case 10: scld.accept(); break; default: sclm.accept(); }
+                         case 6: ch.accept(); break; case 7: chw.accept(); break; case 8: che.accept(); break; case 9: strd.accept(); break; case 10: scld.accept(); break; case 11: sclm.accept(); break; default: cyc.accept(); }
             ++accepted[w];
 
             const numerical::SanitizeReport rep {numerical::sanitizeDiagram(cfg)};
@@ -97,7 +99,7 @@ int main(){
         }
     }
 
-    for (int i {0}; i < 12; ++i) {
+    for (int i {0}; i < 13; ++i) {
         check(dirty[i] == 0 && nonfinite[i] == 0 && accepted[i] >= min_accepted[i],
               "%-8s accepted %6ld (need >= %ld)   dirty after it %ld   non-finite ratios %ld",
               name[i], accepted[i], min_accepted[i], dirty[i], nonfinite[i]);
