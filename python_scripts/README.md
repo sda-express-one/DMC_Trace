@@ -25,6 +25,7 @@ own marker shape, so series can be told apart without color.
 | `plot_green.py` | `<prefix>_green_trace.dat`, `_green_func.dat`, `_green_laguerre.dat` (+ `_cov.dat`) | G(p, τ), the Laguerre coefficients, and a tail fit for E₀ and Z |
 | `momentum_analysis.py` | `<prefix>_electron_momentum_batches.npy`, `_3d_batches.npy`, `_batches.json` (+ `_input.json`, `_gs_energy.dat`, `_qp_weights.dat`) | n(k) checks and derived quantities, each with a batch-level jackknife error |
 | `mixing_analysis.py` | `<prefix>_rank<r>.npy`, `_columns.json` (+ `_snapshots_rank<r>.jsonl`) from `bin/mixing_trace` | autocorrelation and τ_int of the monitored scalars, acceptance per update, the extreme-n_int diagrams |
+| `trace_distribution.py` | `<prefix>_rank<r>.npy`, `_columns.json` of one or more `bin/mixing_trace` runs | the marginal distribution of one scalar (default n_int): Gaussian test and run-to-run comparison, block-bootstrap errors (text only) |
 
 ---
 
@@ -238,3 +239,30 @@ Derivation and caveats: `latex_notes/mixing_diagnostics.tex`.
 
 `--selftest` checks τ_int on AR(1) chains (exact τ_int = (1 + φ)/(1 − φ)), the plateau of the global ρ(t) for chains
 offset from each other, τ_RW on a birth–death chain, and the reading of a truncated npy file.
+
+---
+
+## `trace_distribution.py`: marginal distribution of a monitored scalar
+
+```
+python trace_distribution.py LABEL=PREFIX[:BLOCK_STEPS] [LABEL=PREFIX[:BLOCK_STEPS] ...] [--column n_int]
+                             [--burn 1e8] [--nboot 2000] [--seed 1]
+```
+
+It reads the same `bin/mixing_trace` files as `mixing_analysis.py`, drops the rows before `--burn`, and pools the
+chains of each run. Per run it prints the mean, the standard deviation, the skewness, the excess kurtosis and the
+quantiles q01 … q99 as (q − mean)/std, next to the Gaussian values. Then:
+
+- the deviation of each quantity from the Gaussian in units of its error, with an indicative χ² (the quantiles are
+  correlated, so χ²/dof is only a rough summary);
+- the difference of every run from the first one listed, in σ (errors added in quadrature);
+- mean, std, skewness and kurtosis per chain. Pooled chains sitting at different means look wider and flatter than
+  any single chain: a sign of an unmixed slow mode, not of a different distribution.
+
+**Errors.** Block bootstrap over non-overlapping blocks of `BLOCK_STEPS` (default 5e7) in each chain. The blocks must
+be longer than τ_int of the scalar (from `mixing_analysis.py`). When τ_int is only a lower bound (`>`), the errors are
+underestimates. Example (α = 10 at p = (1, 0, 0), with and without `scl_momenta`):
+
+```
+python trace_distribution.py on=runs/mix_a10p/a10p_on off=runs/mix_a10p/a10p_off:1.8e8
+```
