@@ -247,14 +247,25 @@ offset from each other, τ_RW on a birth–death chain, and the reading of a tru
 ```
 python trace_distribution.py LABEL=PREFIX[:BLOCK_STEPS] [LABEL=PREFIX[:BLOCK_STEPS] ...] [--column n_int]
                              [--burn 1e8] [--nboot 2000] [--seed 1]
+python trace_distribution.py --selftest
 ```
 
 It reads the same `bin/mixing_trace` files as `mixing_analysis.py`, drops the rows before `--burn`, and pools the
 chains of each run. Per run it prints the mean, the standard deviation, the skewness, the excess kurtosis and the
-quantiles q01 … q99 as (q − mean)/std, next to the Gaussian values. Then:
+quantiles q01 … q99 as (q − mean)/std, next to the Gaussian values Φ⁻¹(q). The quantiles come in two versions:
+
+- **`r.` raw:** `np.quantile` of the sorted sample (linear rule, Hyndman–Fan type 7), standardized with the sample std.
+- **`d.` dequantized,** only when the column holds integers (n_int, n_ext): each value k is read as a uniform density
+  on [k − ½, k + ½]. The CDF is then piecewise linear, F(k − ½) = #(x < k)/n and F(k + ½) = #(x ≤ k)/n, and
+  Q(q) = k − ½ + (qn − #(x < k))/#(x = k) in the bin where #(x < k) ≤ qn < #(x ≤ k). It is standardized with that
+  density's std, √(var + 1/12). Raw quantiles of integer data sit on integers, up to ½ unit (0.5/std standardized)
+  away from the continuous value, and their bootstrap errors jump in whole units. For n_int at α = 10 (std ≈ 46) that
+  is up to 0.011, as large as the errors themselves. The dequantized version has neither problem.
+
+Then:
 
 - the deviation of each quantity from the Gaussian in units of its error, with an indicative χ² (the quantiles are
-  correlated, so χ²/dof is only a rough summary);
+  correlated, so χ²/dof is only a rough summary), for the dequantized and the raw quantiles;
 - the difference of every run from the first one listed, in σ (errors added in quadrature);
 - mean, std, skewness and kurtosis per chain. Pooled chains sitting at different means look wider and flatter than
   any single chain: a sign of an unmixed slow mode, not of a different distribution.
@@ -266,3 +277,6 @@ underestimates. Example (α = 10 at p = (1, 0, 0), with and without `scl_momenta
 ```
 python trace_distribution.py on=runs/mix_a10p/a10p_on off=runs/mix_a10p/a10p_off:1.8e8
 ```
+
+`--selftest` checks the dequantized quantiles on uniform integers (exact), on a gap with no counts, and on a rounded
+Gaussian with σ = 46 (standardized quantiles within 0.01 of Φ⁻¹; the raw ones are off by up to 0.008).
