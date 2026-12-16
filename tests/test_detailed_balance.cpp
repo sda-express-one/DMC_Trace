@@ -725,8 +725,7 @@ static void scl_w_case(test::Checks & check, const char * label, Line kind,
 
         test::Diagram d {1900ULL + static_cast<unsigned long long>(c), p, 4, 4};
         build_line(d, kind, p, w0, t1, t2, L);
-        scl_momenta_update sclw {&d.cfg, &d.rng};
-        sclw.force_general = general;
+        scl_momenta_update sclw {&d.cfg, &d.rng, general};
         std::uniform_real_distribution<double> u {0., 1.};
         const Vertex * a {d.cfg.diagram_head->next};
         double s_r2 {0.}, s_r {0.}, worst_dir {0.};
@@ -771,8 +770,7 @@ static void scl_ratio_case(test::Checks & check, bool degenerate, std::array<dou
     add_ext_ph_update adde {cfg, &d.rng};  rm_ext_ph_update rme {cfg, &d.rng};
     swp_ph_update swp {cfg, &d.rng};       mv_tau_update mv {cfg, &d.rng};
     chg_tau_update ch {cfg, &d.rng};       chg_ph_momentum chw {cfg, &d.rng};
-    scl_momenta_update sclw {cfg, &d.rng};
-    sclw.force_general = general;
+    scl_momenta_update sclw {cfg, &d.rng, general};
     std::uniform_real_distribution<double> u {0., 1.};
     std::uniform_int_distribution<int> pick {0, 8};
 

@@ -30,8 +30,8 @@
 //   q_f = Gamma(s; N/2, S) s and q_r = Gamma(1/s; N/2, S') / s, the ratio lambda^N e^{-(S' - S)} (T~'/T~) q_r/q_f is
 //   T~'/T~ wherever S' = s S exactly: for degenerate bands an exact heat bath (ratio 1). The full expression is used,
 //   so rounding in S' costs nothing.
-// - p != 0 (or force_general): S is no longer a lambda^2 law (a term linear in lambda, sum D p.W/m, grows with N; the
-//   masses change with k^), so no exact heat bath exists. The proposal is a random walk in u = ln lambda,
+// - p != 0 (or force_general in the constructor): S is no longer a lambda^2 law (a term linear in lambda,
+//   sum D p.W/m, grows with N; the masses change with k^), so no exact heat bath exists. The proposal is a random walk in u = ln lambda,
 //   u ~ Normal(0, c_rw/sqrt(2N)) (1/sqrt(2N): the spread of ln lambda along the ray at p = 0), symmetric in u: the
 //   ratio is lambda^N e^{-(S' - S)} T~'/T~.
 // Times untouched: valid in fixed-length runs, independent of mu.
@@ -42,12 +42,16 @@ struct scl_momenta_update {
     double lambda {1.};                               // the proposed factor, staged by attempt()
     std::vector<std::array<double, 3>> proposed_k;    // new segment momenta, head ... tail->prev
     std::vector<weight::ProposedVertexWeight> staged; // new segments, head ... tail->prev
-    bool force_general {false};                       // tests only: the random walk at p = 0 too
+    // the proposal kind, fixed for the run (p_ext is const): the Gamma heat bath at p = 0, the random walk otherwise
+    // or when force_general is set (tests only: the random walk at p = 0 too)
+    const bool gamma_proposal {false};
 
     static constexpr double c_rw {1.5};               // random-walk width in units of 1/sqrt(2N)
 
-    scl_momenta_update(diagram_cfg * cfg, simplemc::xoshiro256ss * rng)
-        : cfg(cfg), rng(rng)
+    scl_momenta_update(diagram_cfg * cfg, simplemc::xoshiro256ss * rng, bool force_general = false)
+        : cfg(cfg), rng(rng),
+          gamma_proposal(!force_general && cfg != nullptr
+                         && cfg->p_ext[0] == 0. && cfg->p_ext[1] == 0. && cfg->p_ext[2] == 0.)
     {
         assert(cfg != nullptr);
         assert(rng != nullptr);

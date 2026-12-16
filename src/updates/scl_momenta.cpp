@@ -44,11 +44,9 @@ double scl_momenta_update::attempt(){
     }
 
     // the proposal: Gamma for s = lambda^2 at p = 0, a random walk in u = ln lambda otherwise (see the header)
-    const bool p_zero {cfg->p_ext[0] == 0. && cfg->p_ext[1] == 0. && cfg->p_ext[2] == 0.};
-    const bool gamma {p_zero && !force_general};
     const double S {cfg->logWeightScale()};
     double u {0.};
-    if (gamma) {
+    if (gamma_proposal) {
         if (!(S > 0.)) {
             return -1.;
         }
@@ -91,7 +89,7 @@ double scl_momenta_update::attempt(){
     // lambda^N (Jacobian lambda^{3N}, couplings lambda^{-2N}) and the band shifts, in the exponent (no overflow); for
     // the Gamma proposal also q_r/q_f in u = ln s (the reverse draw 1/s from the new diagram, rate S_new)
     double log_scalar {n_lines * u - (S_new - S)};
-    if (gamma) {
+    if (gamma_proposal) {
         const double s {lambda * lambda}, k {0.5 * n_lines};
         log_scalar += (proposal::gammaLogDensity(1. / s, k, S_new) - std::log(s))
                     - (proposal::gammaLogDensity(s, k, S) + std::log(s));
