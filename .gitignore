@@ -19,6 +19,9 @@
 *.sh
 *.bat
 
+# ignore build files
+*.d
+
 # ignore folders
 build
 bin

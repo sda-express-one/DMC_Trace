@@ -22,9 +22,11 @@ What is computed, after discarding the rows with step < --burn (default: the fir
                (whether the scalars share the slow mode);
   acceptance   per update over the analysed window (summed over the chains), per time block (drift), and for
                add/rm of internal lines as a function of n_int (from the counters of consecutive rows);
-  random walk  tau_RW = 2 sigma^2(n_int) / D, D = (r_add + r_rm)/2 from the accepted add/rm_int_ph per step: the
-               tau_int n_int would have as a confined diffusion on its own; tau_glob / tau_RW >> 1 means it follows a
-               slower hidden coordinate (latex_notes/mixing_diagnostics.tex). Checks sum(acc_add - acc_rm) = sum dn_int;
+  random walk  for the line count N = n_int + n_ext, which only add/rm_int_ph and add/rm_ext_ph change (by +-1;
+               cyc_shift and swp_ph keep it): tau_RW = 2 sigma^2(N) / D, D = (r_add + r_rm)/2 from the accepted
+               add/rm of both classes per step, the tau_int N would have as a confined diffusion on its own; tau_glob(N)
+               / tau_RW >> 1 means it follows a slower hidden coordinate (latex_notes/mixing_diagnostics.tex).
+               Checks sum(acc_add - acc_rm) = sum dN over both classes;
   snapshots    the n_int_max / n_int_min diagrams of every chain: lines, line lengths, |w|, rms k.
 
 Usage:
@@ -270,22 +272,36 @@ def analyse(prefix, burn=None, c_sokal=5.0, out=print):
             out(f"      n_int ~ {R['acc_nint']['n_int'][k]:8.1f}   add {100 * R['acc_nint']['add_int_ph'][k]:6.2f}%   "
                 f"rm {100 * R['acc_nint']['rm_int_ph'][k]:6.2f}%")
 
-    # random-walk benchmark for n_int: only add/rm_int_ph change it, by +-1
-    if "add_int_ph" in R["acc"] and "rm_int_ph" in R["acc"]:
-        d_add = sum(d[-1, col["add_int_ph_acc"]] - d[0, col["add_int_ph_acc"]] for d in data)
-        d_rm = sum(d[-1, col["rm_int_ph_acc"]] - d[0, col["rm_int_ph_acc"]] for d in data)
-        d_n = sum(d[-1, col["n_int"]] - d[0, col["n_int"]] for d in data)
+    # random-walk benchmark for the line count N = n_int + n_ext: only add/rm_int_ph and add/rm_ext_ph change it, by
+    # +-1 (cyc_shift moves lines between the classes, swp_ph swaps internal lines: both keep N; n_int alone is not a
+    # birth-death variable once cyc_shift is on)
+    rw_moves = ("add_int_ph", "rm_int_ph", "add_ext_ph", "rm_ext_ph")
+    if all(u + "_acc" in col for u in rw_moves) and "n_int" in col and "n_ext" in col:
+        dacc = {u: sum(d[-1, col[u + "_acc"]] - d[0, col[u + "_acc"]] for d in data) for u in rw_moves}
+        d_up = dacc["add_int_ph"] + dacc["add_ext_ph"]
+        d_down = dacc["rm_int_ph"] + dacc["rm_ext_ph"]
+        n_series = [d[:, col["n_int"]] + d[:, col["n_ext"]] for d in data]
+        d_n = sum(x[-1] - x[0] for x in n_series)
         d_steps = sum(d[-1, 0] - d[0, 0] for d in data)
-        tau_rw, var_n, D = rw_tau([d[:, col["n_int"]] for d in data], d_add / d_steps, d_rm / d_steps)
-        r = R["scalars"]["n_int"]
-        R["rw"] = dict(tau=tau_rw, var=var_n, D=D, ratio=r["tau_g"] / tau_rw, identity=(d_add - d_rm == d_n))
+        tau_rw, var_n, D = rw_tau(n_series, d_up / d_steps, d_down / d_steps)
+        tg, _, closed_g, _ = sokal_tau(acf(n_series, "global"), c_sokal)
+        _, tb, nb = blocking(n_series)
+        good = nb >= 16
+        tblock = (tb[good][-1] if good.any() else float("nan")) * every
+        R["rw"] = dict(tau=tau_rw, var=var_n, D=D, mean=np.mean([x.mean() for x in n_series]), tau_g=tg * every,
+                       closed_g=closed_g, tau_block=tblock, ratio=tg * every / tau_rw, identity=(d_up - d_down == d_n))
+        r = R["rw"]
         out("")
-        out("  random-walk benchmark for n_int (moved only by add/rm_int_ph, +-1 per accepted move)")
-        out(f"    identity  sum(acc_add - acc_rm) = {d_add - d_rm:.0f}, sum(Delta n_int) = {d_n:.0f}: "
-            + ("exact" if R["rw"]["identity"] else "VIOLATED - another update changes n_int, the benchmark does not apply"))
-        out(f"    D = {D:.4g} per step,  sigma^2(n_int) = {var_n:.4g},  tau_RW = 2 sigma^2 / D = {tau_rw:.4g} steps")
-        out(f"    tau_glob / tau_RW = {'>' if not r['closed_g'] else ''}{R['rw']['ratio']:.3g}   "
-            "(~1: n_int is its own slow variable; >> 1: it follows a slower hidden coordinate)")
+        out("  random-walk benchmark for N = n_int + n_ext (moved only by add/rm_int_ph and add/rm_ext_ph, +-1 per "
+            "accepted move)")
+        out(f"    identity  sum(acc_add - acc_rm, internal + external) = {d_up - d_down:.0f}, sum(Delta N) = {d_n:.0f}: "
+            + ("exact" if r["identity"] else "VIOLATED - another update changes the line count, the benchmark does "
+                                             "not apply"))
+        out(f"    <N> = {r['mean']:.6g},  sigma^2(N) = {var_n:.4g},  D = {D:.4g} per step,  "
+            f"tau_RW = 2 sigma^2 / D = {tau_rw:.4g} steps")
+        out(f"    measured  tau_glob(N) = {'>' if not closed_g else ''}{r['tau_g']:.3g},  tau_block(N) = {tblock:.3g} steps")
+        out(f"    tau_glob / tau_RW = {'>' if not closed_g else ''}{r['ratio']:.3g}   "
+            "(~1: N is its own slow variable; >> 1: it follows a slower hidden coordinate)")
 
     # snapshots: the two ends of n_int
     R["snaps"] = {}

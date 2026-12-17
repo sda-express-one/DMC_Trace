@@ -205,7 +205,7 @@ The rows before `--burn` (default: the first 10% of the run) are discarded. It w
 | per scalar | the chains' means and spread, a plain R̂, τ_int in steps (three estimates, below) and the ESS over all chains |
 | correlations | of n_int with each other scalar: of the raw series, and of block means at the n_int τ_int (the slow components) |
 | acceptance | per update over the analysed window, per time block, and add/rm of internal lines against n_int |
-| random walk | τ_RW = 2σ²/D for n_int from the add/rm rates, against the measured τ_int (below) |
+| random walk | τ_RW = 2σ²/D for the line count N = n_int + n_ext from the add/rm rates, against its measured τ_int (below) |
 | snapshots | the largest- and smallest-n_int diagrams of every chain: lines, line lengths, \|w\|, rms_k, energy |
 
 The three τ_int estimates:
@@ -221,12 +221,22 @@ The three τ_int estimates:
 
 ESS = (total rows) / τ_int, with τ_int in rows.
 
-**Random-walk benchmark.** Only add/rm of internal lines change n_int, by ±1, so the accepted rates per step give a
-diffusion constant D = (r_add + r_rm)/2. A confined diffusion with the observed variance σ² of n_int would have
-τ_RW = 2σ²/D (an Ornstein–Uhlenbeck process). The ratio τ_glob/τ_RW near 1 means n_int is slow on its own; much
-larger than 1 means n_int follows a slower hidden coordinate, and better add/rm moves would not help. The script
-first checks the identity Σ(accepted add − accepted rm) = Σ Δn_int, which proves that no other update changes n_int.
-Derivation and caveats: `latex_notes/mixing_diagnostics.tex`.
+**Random-walk benchmark.** It is done on the total line count N = n_int + n_ext. Only `add/rm_int_ph` and
+`add/rm_ext_ph` change N, each by ±1. `cyc_shift` moves lines between the two classes and `swp_ph` swaps internal
+lines, so both keep N; n_int alone is not a birth–death variable once `cyc_shift` is on.
+- The accepted add and rm rates per step, summed over both classes, give a diffusion constant D = (r_add + r_rm)/2.
+- A confined diffusion with the observed variance σ² of N would have τ_RW = 2σ²/D (an Ornstein–Uhlenbeck process).
+- The script prints the measured τ_glob(N) and τ_block(N) next to it.
+- The ratio τ_glob/τ_RW near 1 means N is slow on its own. Much larger than 1 means N follows a slower hidden
+  coordinate y. A higher acceptance of the same ±1 moves would then not help, because it speeds up only the fast
+  fluctuations of N about the value set by y. What helps is a move that relaxes y. That can be a new add/rm proposal
+  if add/rm are what changes y; the benchmark does not say which moves do. A test move that changes the suspected y
+  and not N decides. At α = 10 `scl_momenta` keeps every line, rescales only momenta, and shortened τ(n_int) about
+  20-fold: momenta are part of y there.
+- The script first checks the identity Σ(accepted add − accepted rm) = Σ ΔN over both classes. It proves that no other
+  update changes N.
+
+Derivation, caveats and the α = 10 results: `latex_notes/mixing_diagnostics.tex`.
 
 | Panel | Shows |
 |---|---|
