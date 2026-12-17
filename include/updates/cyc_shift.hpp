@@ -2,6 +2,7 @@
 #define CYC_SHIFT_HPP
 
 #include <cassert>
+#include <random>
 #include <simplemc/random/xoshiro256.hpp>
 #include <vector>
 #include "comp_method/weight_computation.hpp"
@@ -40,6 +41,7 @@
 struct cyc_shift_update {
     diagram_cfg * const cfg {nullptr};
     simplemc::xoshiro256ss * rng {nullptr};
+    mutable std::uniform_real_distribution<double> std_unif {0., 1.};
     SignCounter sign;
 
     // staged by attempt(), consumed by accept()

@@ -47,8 +47,7 @@ double cyc_shift_update::attempt(){
     }
 
     const double tau_D {tail->tau};
-    std::uniform_real_distribution<double> draw {0., tau_D};
-    const double delta {draw(*rng)};
+    const double delta {tau_D * std_unif(*rng)};      // uniform in [0, tau_D)
 
     // j = vertices before delta; the new order starts at v_{j+1}
     std::size_t j {0};
